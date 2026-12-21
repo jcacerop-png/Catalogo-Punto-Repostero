@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="es" data-base="./" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>El Punto Repostero · Catálogo en línea</title>
+  <meta name="description" content="Catálogo de insumos de repostería al detal y al mayor en Puerto Ordaz: coberturas, cacao, esencias, cajas, domos, toppers y utensilios. Precios en USD y Bs. a tasa BCV.">
+  <meta name="theme-color" content="#FFFFFF">
+  <link rel="icon" type="image/png" href="./assets/favicon.png">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/styles.css">
+
+  <script src="./js/config.js" defer></script>
+  <script src="./js/catalog-data.js" defer></script>
+  <script src="./js/utils.js" defer></script>
+  <script src="./js/storage.js" defer></script>
+  <script src="./js/bcv.js" defer></script>
+  <script src="./js/app.js" defer></script>
+</head>
+<body class="welcome-active">
+  <a class="sr-only" href="#catalogo">Ir al catálogo de productos</a>
+
+  <!-- ======================================================================
+       PANTALLA DE BIENVENIDA (FULL HERO) — Se muestra primero antes del catálogo
+       ====================================================================== -->
+  <section class="welcome-hero" id="welcome-hero" aria-label="Bienvenida a El Punto Repostero">
+    <div class="welcome-top">
+      <span class="welcome-loc">Puerto Ordaz · Venezuela</span>
+      <button type="button" class="theme-pill-btn" data-theme-toggle aria-pressed="false" title="Probar modo oscuro"></button>
+    </div>
+
+    <div class="welcome-center">
+      <div class="welcome-logo-frame">
+        <img src="./assets/logo-punto-repostero.png" alt="El Punto Repostero · Cake Shop" class="welcome-logo-img" width="200" height="200">
+      </div>
+      <p class="welcome-eyebrow">Insumos de repostería · Detal y Mayor</p>
+      <h1 class="welcome-title">Bienvenido a <span class="welcome-title-accent">El Punto Repostero</span></h1>
+      <p class="welcome-desc">Chocolates, cacao, esencias, cajas, toppers y utensilios seleccionados para tus mejores creaciones.</p>
+
+      <div class="welcome-actions">
+        <button type="button" class="btn btn-primary btn-xl welcome-enter-btn" id="welcome-enter-btn">
+          <span>Ingresar al catálogo</span>
+          <span id="welcome-enter-ico"></span>
+        </button>
+      </div>
+
+      <div class="welcome-meta">
+        <span class="welcome-meta-pill" id="welcome-status">
+          <span class="welcome-meta-dot" aria-hidden="true"></span>
+          <span id="welcome-status-text">Horario de atención</span>
+        </span>
+        <span class="welcome-meta-sep" aria-hidden="true">·</span>
+        <span class="welcome-meta-bcv tabular" id="welcome-bcv-text">Tasa BCV del día</span>
+      </div>
+    </div>
+
+    <div class="welcome-foot">
+      <span>Retiro en tienda y delivery en Puerto Ordaz</span>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       CATÁLOGO PRINCIPAL
+       ====================================================================== -->
+  <div class="site-shell" id="site-shell">
+    <!-- A. Barra superior oscura (horario, tasa BCV y modo oscuro sugerido) -->
+    <div class="topbar" role="region" aria-label="Estado de tienda y tasa del día">
+      <div class="container topbar-inner">
+        <div class="topbar-group">
+          <span class="status-pill" id="top-status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="top-status-label">Consultando horario…</span>
+          </span>
+          <span class="status-detail" id="top-status-detail"></span>
+        </div>
+
+        <div class="topbar-group">
+          <div class="bcv-pill" id="bcv-pill">
+            <span class="bcv-label">Tasa BCV:</span>
+            <span class="bcv-value tabular" id="bcv-value">—</span>
+            <span class="bcv-tag" id="bcv-source">…</span>
+            <button type="button" class="bcv-refresh" id="bcv-refresh" aria-label="Actualizar tasa BCV" title="Actualizar tasa BCV"></button>
+          </div>
+          <a class="topbar-location" href="#contacto">
+            <span id="top-location-ico"></span>
+            <span>Puerto Ordaz</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- B. Barra de navegación principal -->
+    <header class="site-header" id="site-header">
+      <div class="container header-inner">
+        <a class="brand-link" href="#inicio" aria-label="El Punto Repostero — Inicio">
+          <span class="brand-logo-wrap" id="header-logo">
+            <img class="brand-logo-img" src="./assets/logo-punto-repostero.png" alt="El Punto Repostero">
+          </span>
+          <span class="brand-text">
+            <span class="brand-name" id="header-store-name">El Punto Repostero</span>
+            <span class="brand-sub" id="header-store-sub">Cake Shop · Puerto Ordaz</span>
+          </span>
+        </a>
+
+        <nav class="main-nav" aria-label="Navegación principal">
+          <a class="nav-link" href="#inicio">Destacados</a>
+          <button type="button" class="nav-link" id="mega-trigger" aria-expanded="false" aria-controls="mega-menu">
+            <span>Categorías</span>
+            <span id="mega-chevron"></span>
+          </button>
+          <a class="nav-link" href="#catalogo">Catálogo</a>
+          <a class="nav-link" href="#marcas">Marcas</a>
+          <a class="nav-link" href="#contacto">Contacto</a>
+        </nav>
+
+        <div class="header-actions">
+          <button type="button" class="theme-pill-btn is-compact" id="header-theme-btn" data-theme-toggle aria-pressed="false" title="Probar modo oscuro"></button>
+          <button type="button" class="icon-btn" id="search-jump-btn" aria-label="Buscar productos" title="Buscar productos"></button>
+          <a class="header-wa-btn" id="header-wa-link" href="https://wa.me/584249230730" target="_blank" rel="noopener noreferrer" aria-label="Escribir por WhatsApp">
+            <span id="header-wa-ico"></span>
+            <span class="wa-label">WhatsApp</span>
+          </a>
+          <button type="button" class="cart-trigger" id="cart-open-btn" aria-label="Abrir mi pedido">
+            <span id="header-cart-ico"></span>
+            <span class="cart-trigger-label">Pedido</span>
+            <span class="cart-badge tabular" id="cart-count" data-count="0">0</span>
+          </button>
+          <button type="button" class="icon-btn mobile-menu-btn" id="mobile-sheet-open" aria-label="Abrir categorías y menú" aria-expanded="false" aria-controls="mobile-sheet"></button>
+        </div>
+      </div>
+
+      <!-- Mega menú de escritorio -->
+      <div class="mega-menu" id="mega-menu" hidden>
+        <div class="container">
+          <div class="mega-head">
+            <span class="mega-title">Categorías del catálogo</span>
+            <button type="button" class="btn btn-soft btn-sm" id="mega-view-all">Ver todo el catálogo</button>
+          </div>
+          <div class="mega-grid" id="mega-grid"></div>
+        </div>
+      </div>
+
+      <!-- Buscador rápido en móvil -->
+      <div class="mobile-search-bar" id="mobile-search-bar" hidden>
+        <div class="search-box">
+          <span class="search-ico" id="mob-search-ico"></span>
+          <input type="search" class="search-input" id="mob-search-input" placeholder="Buscar cacao, cajas, esencias, Susy…" autocomplete="off" aria-label="Buscar producto">
+          <button type="button" class="search-clear" id="mob-search-close" aria-label="Cerrar buscador"></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="inicio">
+      <!-- C. Carrusel fotográfico de productos (5 imágenes, rotación cada 3 s) -->
+      <section class="showcase-section" id="showcase-section" aria-label="Galería destacada">
+        <div class="container">
+          <div class="showcase-frame" id="showcase-frame">
+            <div class="showcase-slides" id="showcase-slides"></div>
+            <div class="showcase-scrim" aria-hidden="true"></div>
+            <div class="showcase-overlay" id="showcase-overlay"></div>
+
+            <div class="showcase-nav" id="showcase-nav">
+              <button type="button" class="showcase-arrow" id="hero-prev" aria-label="Imagen anterior"></button>
+              <button type="button" class="showcase-arrow" id="hero-next" aria-label="Siguiente imagen"></button>
+            </div>
+
+            <div class="showcase-bottom">
+              <div class="showcase-dots" id="hero-dots" role="tablist" aria-label="Imágenes destacadas"></div>
+              <span class="showcase-counter tabular" id="showcase-counter">1 / 5</span>
+            </div>
+            <div class="showcase-progress"><span class="showcase-progress-bar" id="showcase-progress-bar"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- D. Catálogo de productos -->
+      <section class="catalog-section" id="catalogo" aria-labelledby="catalog-heading">
+        <div class="container">
+          <div class="catalog-head">
+            <div>
+              <h2 class="section-title" id="catalog-heading">Catálogo de productos</h2>
+              <p class="section-sub">Elige la presentación en cada producto para ver su precio en USD y bolívares.</p>
+            </div>
+            <span class="results-count tabular" id="results-count">Mostrando 0 productos</span>
+          </div>
+
+          <div class="toolbar">
+            <div class="search-box">
+              <span class="search-ico" id="search-ico"></span>
+              <input type="search" class="search-input" id="search-input" placeholder="Buscar cacao, coberturas, cajas, toppers, esencias…" autocomplete="off" aria-label="Buscar productos">
+              <button type="button" class="search-clear" id="search-clear" aria-label="Limpiar búsqueda" hidden></button>
+            </div>
+
+            <div class="toolbar-controls">
+              <select class="select-field" id="brand-filter" aria-label="Filtrar por marca">
+                <option value="">Todas las marcas</option>
+              </select>
+
+              <select class="select-field" id="sort-select" aria-label="Ordenar productos">
+                <option value="featured">Destacados</option>
+                <option value="price-asc">Menor precio</option>
+                <option value="price-desc">Mayor precio</option>
+                <option value="name-asc">Nombre A–Z</option>
+              </select>
+
+              <label class="avail-toggle" id="avail-label">
+                <input type="checkbox" id="avail-only">
+                <span>Solo disponibles</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="cat-strip-wrap">
+            <div class="cat-strip" id="cat-strip" role="tablist" aria-label="Categorías"></div>
+            <button type="button" class="btn btn-soft btn-sm" id="clear-filters-btn" hidden>Limpiar filtros</button>
+          </div>
+
+          <div class="product-grid" id="product-grid"></div>
+        </div>
+      </section>
+
+      <!-- E. Marcas que vendemos -->
+      <section class="brands-section" id="marcas" aria-labelledby="brands-heading">
+        <div class="container">
+          <div class="brands-head">
+            <div>
+              <h2 class="section-title" id="brands-heading">Marcas que vendemos</h2>
+              <p class="section-sub">Trabajamos con marcas reconocidas en repostería y chocolatería.</p>
+            </div>
+          </div>
+          <div class="brands-grid" id="brands-grid"></div>
+        </div>
+      </section>
+
+      <!-- F. Horario, contacto y ubicación -->
+      <section class="contact-section" id="contacto" aria-labelledby="contact-heading">
+        <div class="container">
+          <div class="contact-grid">
+            <div>
+              <h2 class="section-title" id="contact-heading">Horario y ubicación</h2>
+              <p class="section-sub">Visítanos o escríbenos para consultar disponibilidad, precios al mayor y entregas en Puerto Ordaz.</p>
+
+              <div class="contact-cards" id="contact-cards"></div>
+
+              <div class="schedule-card">
+                <div class="schedule-head">
+                  <span class="schedule-title" id="schedule-title"></span>
+                  <span class="schedule-badge" id="contact-status-badge"></span>
+                </div>
+                <div class="schedule-list" id="schedule-list"></div>
+              </div>
+            </div>
+
+            <div class="map-card">
+              <iframe class="map-frame" id="maps-iframe" title="Ubicación en Google Maps — Puerto Ordaz" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+              <div class="map-foot">
+                <div class="map-address-row">
+                  <span class="map-address" id="maps-address"></span>
+                  <a class="btn btn-secondary btn-sm" id="maps-open-link" href="#" target="_blank" rel="noopener noreferrer">Abrir en Google Maps</a>
+                </div>
+                <p class="map-notice" id="maps-pending-notice" hidden></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer limpio (sin ningún enlace al administrador) -->
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-top">
+          <div class="footer-brand">
+            <div class="footer-logo-wrap" id="footer-logo">
+              <img class="brand-logo-img" src="./assets/logo-punto-repostero.png" alt="El Punto Repostero">
+            </div>
+            <div>
+              <div class="footer-name" id="footer-store-name">El Punto Repostero</div>
+              <p class="footer-desc" id="footer-store-desc">Insumos de repostería al detal y al mayor en Puerto Ordaz.</p>
+            </div>
+          </div>
+          <nav class="footer-nav" aria-label="Enlaces del pie de página">
+            <a href="#inicio">Destacados</a>
+            <a href="#catalogo">Catálogo</a>
+            <a href="#marcas">Marcas</a>
+            <a href="#contacto">Contacto</a>
+          </nav>
+        </div>
+        <div class="footer-bottom">
+          <span id="footer-copy">© El Punto Repostero · Puerto Ordaz, Venezuela</span>
+          <span class="footer-city">Cake Shop · Insumos de Repostería</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Controles flotantes -->
+    <div class="float-stack" id="float-stack">
+      <button type="button" class="float-top" id="scroll-top-btn" aria-label="Subir arriba" title="Subir arriba"></button>
+      <a class="float-wa" id="float-wa-link" href="https://wa.me/584249230730" target="_blank" rel="noopener noreferrer" aria-label="Pedir por WhatsApp">
+        <span id="float-wa-ico"></span>
+        <span class="wa-label">WhatsApp</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Backdrop compartido -->
+  <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+  <!-- Modal de Vista Rápida -->
+  <div class="modal-wrap" id="qv-modal" role="dialog" aria-modal="true" aria-labelledby="qv-title" hidden>
+    <div class="modal-card">
+      <button type="button" class="modal-close" id="qv-close" aria-label="Cerrar vista rápida"></button>
+      <div class="qv-grid" id="qv-content"></div>
+    </div>
+  </div>
+
+  <!-- Drawer lateral de pedido -->
+  <aside class="cart-drawer" id="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title" aria-hidden="true">
+    <div class="drawer-head">
+      <h2 class="drawer-title" id="cart-drawer-title">Tu pedido</h2>
+      <button type="button" class="icon-btn" id="cart-close-btn" aria-label="Cerrar carrito"></button>
+    </div>
+    <div class="drawer-body" id="cart-body"></div>
+    <div class="drawer-foot" id="cart-foot"></div>
+  </aside>
+
+  <!-- Menú inferior móvil -->
+  <aside class="bottom-sheet" id="mobile-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
+    <div class="sheet-handle-wrap" id="sheet-handle"><span class="sheet-handle"></span></div>
+    <div class="sheet-head">
+      <h2 class="drawer-title" id="sheet-title">Categorías y menú</h2>
+      <button type="button" class="icon-btn" id="mobile-sheet-close" aria-label="Cerrar menú"></button>
+    </div>
+    <div class="sheet-body" id="mobile-sheet-body"></div>
+  </aside>
+
+  <div id="toast-host" aria-live="polite"></div>
+</body>
+</html>
