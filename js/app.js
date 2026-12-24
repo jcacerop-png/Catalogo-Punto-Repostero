@@ -1,8 +1,8 @@
 /* ==========================================================================
-   El Punto del Repostero · Lógica del catálogo público (index.html)
-   --------------------------------------------------------------------------
-   Depende de: SITE_CONFIG, INITIAL_*, PRUtils, supabase, PRStore, BCVService,
-   PRHero3D. Compatible 100% con file:// y GitHub Pages.
+   El Punto Repostero · Catálogo público (index.html)
+   - Pantalla de bienvenida Full Hero (logo + botón Ingresar)
+   - Carrusel de hasta 5 imágenes cada 3 segundos (editable desde Admin)
+   - Modo claro (blanco) siempre predeterminado + modo oscuro opcional arriba
    ========================================================================== */
 (function () {
   'use strict';
@@ -11,29 +11,29 @@
   var S = window.PRStore;
   var BCV = window.BCVService;
 
-  var ENTERED_KEY = S.PREFIX + 'entered_v2';
+  var SLIDE_INTERVAL_MS = 3000;
   var ACTIVE_ORDER_KEY = 'active_order';
 
   var ui = {
+    welcomeDismissed: false,
     category: 'all',
     brand: '',
     search: '',
     sort: 'featured',
     onlyAvailable: false,
-    selectedVariants: {}, // productId -> variantId
-    cardSlide: {},        // productId -> image index (0..2)
-    cart: [],             // [{ productId, variantId, qty }]
+    selectedVariants: {},
+    cardSlide: {},
+    cart: [],
     emptyCartArmed: false,
     emptyCartTimer: null,
     heroIndex: 0,
     heroTimer: null,
     heroPaused: false,
-    lastHero3dKey: '',
     lastMapsUrl: '',
     quickView: { productId: null, variantId: null, qty: 1, imgIdx: 0 },
     lightbox: { open: false, images: [], index: 0, title: '', scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, lastTap: 0, pinchDist: 0, pinchScale: 1 },
-    checkout: { firstName: '', lastName: '', phone: '', deliveryMode: 'pickup', zone: '', payment: '', notes: '', acceptedPolicies: false, errors: {}, submitting: false },
-    activeOrder: null,     // pedido en seguimiento en tiempo real
+    checkout: { deliveryMode: 'pickup', zone: '', firstName: '', lastName: '', phone: '', payment: '', notes: '', acceptedPolicies: false, errors: {}, submitting: false },
+    activeOrder: null,
     unsubOrder: null,
     trackerOpen: false,
     legalOpen: false,
@@ -53,20 +53,13 @@
     return (S.state.brands || []).filter(function (b) { return b.active !== false; })
       .sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
   }
-  function activeBanners() {
-    var list = (S.state.banners || []).filter(function (b) { return b.active !== false; })
-      .sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+  function activeSlides() {
+    var list = (S.state.banners || []).filter(function (b) {
+      if (b.active === false) return false;
+      return !!(b.imageDesktop || b.imageMobile);
+    }).sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).slice(0, 5);
     if (list.length) return list;
-    return [{
-      id: 'fallback-hero',
-      kicker: 'Puerto Ordaz · Cake Shop',
-      title: 'Insumos de repostería al detal y al mayor en Puerto Ordaz',
-      subtitle: 'Coberturas, esencias, cajas, toppers y utensilios con disponibilidad actualizada.',
-      ctaLabel: 'Ver catálogo',
-      ctaHref: '#catalogo',
-      imageDesktop: '',
-      imageMobile: ''
-    }];
+    return (window.INITIAL_BANNERS || []).slice(0, 5);
   }
   function activeProducts() {
     var catActive = {};
@@ -75,9 +68,15 @@
       return p.active !== false && (!p.categoryId || catActive[p.categoryId] || !activeCategories().length);
     }).sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
   }
-  function findCategory(id) { return (S.state.categories || []).filter(function (c) { return c.id === id; })[0] || null; }
-  function findBrand(id) { return (S.state.brands || []).filter(function (b) { return b.id === id; })[0] || null; }
-  function findProduct(id) { return (S.state.products || []).filter(function (p) { return p.id === id; })[0] || null; }
+  function findCategory(id) {
+    return (S.state.categories || []).filter(function (c) { return c.id === id; })[0] || null;
+  }
+  function findBrand(id) {
+    return (S.state.brands || []).filter(function (b) { return b.id === id; })[0] || null;
+  }
+  function findProduct(id) {
+    return (S.state.products || []).filter(function (p) { return p.id === id; })[0] || null;
+  }
   function selectedVariantFor(p) {
     var vs = (p && p.variants) || [];
     var chosen = ui.selectedVariants[p.id];
@@ -86,85 +85,41 @@
     if (def) ui.selectedVariants[p.id] = def.id;
     return def;
   }
+
   function resolvedProductImages(p) {
     return U.productImages(p).map(function (src) { return U.safeUrl(U.resolveAsset(src)); }).filter(Boolean);
   }
-
-  /* ---------------- Animación de llegada (Welcome Curtain + Stagger Reveal) ---------------- */
-  function revealCatalogPage() {
-    document.body.classList.remove('app-pre-reveal');
-    requestAnimationFrame(function () {
-      document.body.classList.add('app-revealed');
-    });
+  function generalWaUrl(msg) {
+    var cfg = S.getConfig();
+    var num = String(cfg.whatsappNumber || '584249230730').replace(/\D/g, '');
+    return 'https://wa.me/' + num + '?text=' + encodeURIComponent(msg || 'Hola, El Punto del Repostero. Necesito asesoría con una consulta.');
   }
 
-  function setupArrivalExperience() {
-    var curtain = $('welcome-curtain');
-    if (!curtain) { revealCatalogPage(); return; }
-
-    var hasDeepLink = /[?&]producto=|^#producto=/.test(window.location.search + window.location.hash);
-    var alreadyEntered = false;
-    try { alreadyEntered = sessionStorage.getItem(ENTERED_KEY) === '1'; } catch (e) {}
-
-    if (alreadyEntered || hasDeepLink) {
-      curtain.classList.add('is-gone');
-      revealCatalogPage();
-      return;
+  /* ---------------- Full Hero de Bienvenida ---------------- */
+  function dismissWelcome(instant) {
+    if (ui.welcomeDismissed) return;
+    ui.welcomeDismissed = true;
+    U.unlockAudio();
+    document.body.classList.remove('welcome-active');
+    var el = $('welcome-hero');
+    var shell = $('site-shell');
+    if (shell && !instant) {
+      shell.classList.add('is-entering');
+      setTimeout(function () { shell.classList.remove('is-entering'); }, 600);
     }
-
-    document.body.classList.add('no-scroll');
-    var enterBtn = $('welcome-enter-btn');
-    if (enterBtn) {
-      enterBtn.addEventListener('click', function () {
-        U.unlockAudio();
-        try { sessionStorage.setItem(ENTERED_KEY, '1'); } catch (e) {}
-        curtain.classList.add('is-entering');
-        document.body.classList.remove('no-scroll');
-        revealCatalogPage();
-        setTimeout(function () {
-          curtain.classList.add('is-gone');
-        }, 520);
-      });
+    if (el) {
+      if (instant) {
+        el.hidden = true;
+      } else {
+        el.classList.add('is-leaving');
+        setTimeout(function () { el.hidden = true; }, 450);
+      }
     }
+    window.scrollTo({ top: 0 });
+    startHeroAutoplay();
   }
 
-  /* ---------------- Logos reales con fallback .png → .webp → .jpg → SVG ---------------- */
-  var LOGO_CANDIDATES = [
-    './assets/logo-punto-repostero.png',
-    './assets/logo-punto-repostero.webp',
-    './assets/logo-punto-repostero.jpg'
-  ];
-  var resolvedLogoUrl = null;
-  var logoProbed = false;
-
-  function renderLogoInto(el, size) {
-    if (!el) return;
-    if (resolvedLogoUrl) {
-      el.innerHTML = '<img class="brand-logo-img" src="' + U.escapeHtml(resolvedLogoUrl) + '" alt="El Punto del Repostero">';
-    } else {
-      el.innerHTML = U.logoFallbackSvg(size);
-    }
-  }
-  function probeLogo() {
-    if (logoProbed) return;
-    logoProbed = true;
-    var i = 0;
-    function tryNext() {
-      if (i >= LOGO_CANDIDATES.length) return;
-      var src = U.resolveAsset(LOGO_CANDIDATES[i++]);
-      U.probeImage(src, 3500).then(function (r) {
-        if (r.ok) {
-          resolvedLogoUrl = src;
-          renderLogoInto($('welcome-logo'), 86);
-          renderLogoInto($('header-logo'), 44);
-          renderLogoInto($('footer-logo'), 44);
-        } else tryNext();
-      });
-    }
-    tryNext();
-  }
-
-  /* ---------------- Fallback de imágenes rotas ---------------- */
+  /* ---------------- Respaldo de imágenes faltantes ---------------- */
   function setupImageFallbackHandler() {
     document.addEventListener('error', function (e) {
       var img = e.target;
@@ -174,34 +129,32 @@
         var wrap = img.parentElement;
         if (wrap) {
           var ph = document.createElement('div');
-          ph.innerHTML = U.placeholderHtml(img.getAttribute('data-fb-label') || 'Foto pendiente', img.getAttribute('data-fb-icon') || 'cupcake');
+          ph.innerHTML = U.placeholderHtml(img.getAttribute('data-fb-label') || 'Repostería', img.getAttribute('data-fb-icon') || 'cupcake');
           wrap.replaceChild(ph.firstChild, img);
         }
       } else if (kind === 'brand') {
         var card = img.closest('.brand-card');
         if (card) {
-          card.classList.add('is-pending');
           var bname = img.getAttribute('data-fb-label') || 'Marca';
-          card.innerHTML = '<div class="brand-pending"><span class="brand-pending-top">' + U.icon('image') +
-            '<span>' + U.escapeHtml(bname) + '</span></span><span class="brand-pending-note">Logo pendiente</span></div>';
+          card.innerHTML = '<div class="brand-wordmark"><span class="brand-wordmark-name">' + U.escapeHtml(bname) + '</span><span class="brand-wordmark-sub">Marca aliada</span></div>';
         }
-      } else if (kind === 'banner') {
-        var bwrap = img.closest('.hero-banner-wrap');
-        if (bwrap) bwrap.remove();
-        var stage = $('hero3d-stage');
-        if (stage) { stage.hidden = false; syncHero3D(true); }
       }
     }, true);
   }
 
-  /* ---------------- Barra integrada de Horario + Tasa BCV (sin palabra "fija") ---------------- */
+  /* ---------------- Horario y tasa BCV ---------------- */
   function renderStoreStatus() {
     var cfg = S.getConfig();
     var st = U.getOpenStatus(cfg.schedule, cfg.timezone);
+
     var pill = $('top-status');
     if (pill) pill.classList.toggle('is-open', st.open);
     if ($('top-status-label')) $('top-status-label').textContent = st.label;
     if ($('top-status-detail')) $('top-status-detail').textContent = st.detail;
+
+    var wStatus = $('welcome-status');
+    if (wStatus) wStatus.classList.toggle('is-open', st.open);
+    if ($('welcome-status-text')) $('welcome-status-text').textContent = st.text;
 
     var cBadge = $('contact-status-badge');
     if (cBadge) {
@@ -215,8 +168,15 @@
     var valEl = $('bcv-value');
     var btn = $('bcv-refresh');
     if (btn) btn.classList.toggle('is-spinning', !!st.loading);
-    if (!valEl) return;
-    valEl.textContent = U.isValidRate(st.rate) ? U.formatBs(st.rate) : 'Por confirmar';
+
+    var wBcv = $('welcome-bcv-text');
+    if (U.isValidRate(st.rate)) {
+      if (valEl) valEl.textContent = U.formatBs(st.rate);
+      if (wBcv) wBcv.textContent = 'Tasa BCV: ' + U.formatBs(st.rate);
+    } else {
+      if (valEl) valEl.textContent = 'Por confirmar';
+      if (wBcv) wBcv.textContent = 'Precios en USD y Bs.';
+    }
   }
 
   function priceBsText(usd) {
@@ -224,35 +184,27 @@
     return txt || 'Tasa Bs. por confirmar';
   }
 
-  function generalWaUrl(customText) {
-    var cfg = S.getConfig();
-    var num = String(cfg.whatsappNumber || '584249230730').replace(/\D/g, '');
-    var text = customText || 'Hola, El Punto del Repostero. Tengo una consulta sobre sus productos y disponibilidad.';
-    return 'https://wa.me/' + num + '?text=' + encodeURIComponent(text);
-  }
-
-  /* ---------------- Identidad, enlaces y contacto ---------------- */
+  /* ---------------- Identidad, contacto y mapa ---------------- */
   function renderBrandIdentity() {
     var cfg = S.getConfig();
-    var consultHref = generalWaUrl();
-    var storeTitle = cfg.storeName || 'El Punto del Repostero';
-    if ($('header-store-name')) $('header-store-name').textContent = storeTitle;
-    if ($('header-store-sub')) $('header-store-sub').textContent = (cfg.storeSubtitle || 'Cake Shop') + ' · PZO';
-    if ($('welcome-title')) $('welcome-title').textContent = storeTitle;
-    if ($('header-wa-link')) $('header-wa-link').href = consultHref;
-    if ($('float-wa-link')) $('float-wa-link').href = consultHref;
-    if ($('footer-store-name')) $('footer-store-name').textContent = storeTitle + ' · PZO';
+    var waHref = 'https://wa.me/' + String(cfg.whatsappNumber || '584249230730').replace(/\D/g, '');
+    var name = cfg.storeName || 'El Punto Repostero';
+    if ($('header-store-name')) $('header-store-name').textContent = name;
+    if ($('header-store-sub')) $('header-store-sub').textContent = (cfg.storeSubtitle || 'Cake Shop') + ' · Puerto Ordaz';
+    if ($('header-wa-link')) $('header-wa-link').href = generalWaUrl();
+    if ($('float-wa-link')) $('float-wa-link').href = generalWaUrl();
+    if ($('footer-store-name')) $('footer-store-name').textContent = name;
     if ($('footer-store-desc')) $('footer-store-desc').textContent = cfg.storeTagline || 'Insumos de repostería al detal y al mayor en Puerto Ordaz.';
-    if ($('footer-copy')) $('footer-copy').textContent = '© ' + new Date().getFullYear() + ' ' + storeTitle + ' · Puerto Ordaz, Venezuela';
+    if ($('footer-copy')) $('footer-copy').textContent = '© ' + new Date().getFullYear() + ' ' + name + ' · Puerto Ordaz, Venezuela';
 
     var igUrl = U.safeUrl(cfg.instagramUrl) || 'https://www.instagram.com/elpuntoreposteropzo/';
     var ttUrl = U.safeUrl(cfg.tiktokUrl) || 'https://www.tiktok.com/@elpuntoreposteropzo';
     var cards = $('contact-cards');
     if (cards) {
       cards.innerHTML =
-        '<a class="contact-item" href="' + U.escapeHtml(consultHref) + '" target="_blank" rel="noopener noreferrer">' +
+        '<a class="contact-item" href="' + U.escapeHtml(waHref) + '" target="_blank" rel="noopener noreferrer">' +
           '<span class="contact-ico is-wa">' + U.icon('whatsapp') + '</span>' +
-          '<span class="contact-info"><span class="contact-label">WhatsApp · Asesoría y consultas generales</span><span class="contact-val tabular">' + U.escapeHtml(cfg.whatsappDisplay || '+58 424-923-0730') + '</span></span>' +
+          '<span class="contact-info"><span class="contact-label">WhatsApp · Pedidos y consultas</span><span class="contact-val tabular">' + U.escapeHtml(cfg.whatsappDisplay || '+58 424-923-0730') + '</span></span>' +
         '</a>' +
         '<a class="contact-item" href="' + U.escapeHtml(igUrl) + '" target="_blank" rel="noopener noreferrer">' +
           '<span class="contact-ico">' + U.icon('instagram') + '</span>' +
@@ -275,7 +227,10 @@
     var maps = cfg.maps || {};
     var embedUrl = U.safeUrl(maps.embedUrl) || 'https://www.google.com/maps?q=Puerto+Ordaz,+Bolivar,+Venezuela&output=embed';
     var iframe = $('maps-iframe');
-    if (iframe && ui.lastMapsUrl !== embedUrl) { ui.lastMapsUrl = embedUrl; iframe.src = embedUrl; }
+    if (iframe && ui.lastMapsUrl !== embedUrl) {
+      ui.lastMapsUrl = embedUrl;
+      iframe.src = embedUrl;
+    }
     var addrEl = $('maps-address');
     if (addrEl) addrEl.innerHTML = U.icon('pin') + '<span>' + U.escapeHtml(maps.addressText || cfg.city || 'Puerto Ordaz, Estado Bolívar, Venezuela') + '</span>';
     var linkEl = $('maps-open-link');
@@ -283,94 +238,109 @@
 
     var noticeEl = $('maps-pending-notice');
     if (noticeEl) {
-      if (maps.showPendingNotice && maps.pendingNotice) { noticeEl.textContent = maps.pendingNotice; noticeEl.hidden = false; }
-      else noticeEl.hidden = true;
-    }
-  }
-
-  /* ---------------- Hero carrusel + Three.js + Zoom en banners ---------------- */
-  function syncHero3D(force) {
-    var cfg = S.getConfig();
-    var h3 = cfg.hero3d || { enabled: true, intensity: 'normal' };
-    var key = String(!!h3.enabled) + '|' + String(h3.intensity || 'normal');
-    var stage = $('hero3d-stage');
-    if (!stage || stage.hidden) return;
-    if (!force && ui.lastHero3dKey === key && stage.children.length) return;
-    ui.lastHero3dKey = key;
-    if (window.PRHero3D) window.PRHero3D.mount(stage, h3);
-  }
-
-  function renderHero() {
-    var banners = activeBanners();
-    if (ui.heroIndex >= banners.length) ui.heroIndex = 0;
-    var slide = banners[ui.heroIndex];
-    var waHref = generalWaUrl();
-    var ctaHref = U.safeUrl(slide.ctaHref) || '#catalogo';
-
-    var copy = $('hero-copy');
-    if (copy) {
-      copy.innerHTML =
-        (slide.kicker ? '<span class="hero-kicker"><span class="hero-kicker-dot" aria-hidden="true"></span>' + U.escapeHtml(slide.kicker) + '</span>' : '') +
-        '<h1 class="hero-title">' + U.escapeHtml(slide.title || 'Insumos de repostería en Puerto Ordaz') + '</h1>' +
-        (slide.subtitle ? '<p class="hero-subtitle">' + U.escapeHtml(slide.subtitle) + '</p>' : '') +
-        '<div class="hero-ctas">' +
-          '<a class="btn btn-primary btn-lg" data-hero-cta href="' + U.escapeHtml(ctaHref) + '">' + U.escapeHtml(slide.ctaLabel || 'Ver catálogo') + '</a>' +
-          '<a class="btn btn-secondary btn-lg" href="' + U.escapeHtml(waHref) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Asesoría por WhatsApp</span></a>' +
-        '</div>';
-    }
-
-    var visual = $('hero-visual');
-    var stage = $('hero3d-stage');
-    if (visual && stage) {
-      var prevWrap = visual.querySelector('.hero-banner-wrap');
-      if (prevWrap) prevWrap.remove();
-      var imgPath = (window.innerWidth < 768 && slide.imageMobile) ? slide.imageMobile : (slide.imageDesktop || slide.imageMobile || '');
-      var resolved = imgPath ? U.safeUrl(U.resolveAsset(imgPath)) : '';
-      if (resolved) {
-        stage.hidden = true;
-        if (window.PRHero3D) window.PRHero3D.destroy();
-        var wrap = document.createElement('div');
-        wrap.className = 'hero-banner-wrap';
-        wrap.setAttribute('data-hero-zoom', resolved);
-        wrap.setAttribute('data-hero-title', slide.title || 'Destacado');
-        wrap.setAttribute('role', 'button');
-        wrap.setAttribute('tabindex', '0');
-        wrap.setAttribute('aria-label', 'Ampliar imagen del carrusel');
-        wrap.innerHTML =
-          '<img class="hero-banner-img" src="' + U.escapeHtml(resolved) + '" alt="' + U.escapeHtml(slide.title || 'Banner') + '" data-fb-kind="banner">' +
-          '<span class="hero-zoom-hint">' + U.icon('zoomIn') + '<span>Ampliar</span></span>';
-        visual.appendChild(wrap);
+      if (maps.showPendingNotice && maps.pendingNotice) {
+        noticeEl.textContent = maps.pendingNotice;
+        noticeEl.hidden = false;
       } else {
-        stage.hidden = false;
-        syncHero3D(false);
+        noticeEl.hidden = true;
       }
     }
+  }
 
-    var controls = $('hero-controls');
-    if (controls) controls.hidden = banners.length <= 1;
+  /* ---------------- Carrusel fotográfico (hasta 5 imágenes · 3 segundos) ---------------- */
+  var renderedSlideSig = '';
+
+  function renderShowcase(rebuildImages) {
+    var slides = activeSlides();
+    var sec = $('showcase-section');
+    if (!slides.length) {
+      if (sec) sec.hidden = true;
+      return;
+    }
+    if (sec) sec.hidden = false;
+    if (ui.heroIndex >= slides.length) ui.heroIndex = 0;
+
+    var sig = slides.map(function (s) { return s.id + ':' + (s.imageDesktop || s.imageMobile || ''); }).join('|');
+    var host = $('showcase-slides');
+    if (host && (rebuildImages || sig !== renderedSlideSig)) {
+      renderedSlideSig = sig;
+      host.innerHTML = slides.map(function (s, idx) {
+        var raw = (window.innerWidth < 768 && s.imageMobile) ? s.imageMobile : (s.imageDesktop || s.imageMobile || '');
+        var src = U.safeUrl(U.resolveAsset(raw));
+        return '<div class="showcase-slide' + (idx === ui.heroIndex ? ' is-active' : '') + '" data-slide-idx="' + idx + '" data-hero-zoom="' + U.escapeHtml(src) + '" data-hero-title="' + U.escapeHtml(s.title || 'Destacado') + '" title="Toca para ampliar imagen">' +
+          '<img src="' + U.escapeHtml(src) + '" alt="' + U.escapeHtml(s.title || 'Producto destacado') + '" decoding="async">' +
+        '</div>';
+      }).join('');
+    } else if (host) {
+      host.querySelectorAll('.showcase-slide').forEach(function (el, idx) {
+        el.classList.toggle('is-active', idx === ui.heroIndex);
+      });
+    }
+
+    var cur = slides[ui.heroIndex];
+    var overlay = $('showcase-overlay');
+    if (overlay && cur) {
+      var hasText = !!(cur.kicker || cur.title || cur.subtitle);
+      var ctaHref = U.safeUrl(cur.ctaHref) || '#catalogo';
+      overlay.innerHTML =
+        (hasText
+          ? '<div class="showcase-text">' +
+              (cur.kicker ? '<span class="showcase-kicker">' + U.escapeHtml(cur.kicker) + '</span>' : '') +
+              (cur.title ? '<h2 class="showcase-title">' + U.escapeHtml(cur.title) + '</h2>' : '') +
+              (cur.subtitle ? '<p class="showcase-sub">' + U.escapeHtml(cur.subtitle) + '</p>' : '') +
+            '</div>'
+          : '<div></div>') +
+        (cur.ctaLabel
+          ? '<a class="btn showcase-cta" data-hero-cta href="' + U.escapeHtml(ctaHref) + '">' + U.escapeHtml(cur.ctaLabel) + '</a>'
+          : '');
+    }
+
+    var nav = $('showcase-nav');
+    if (nav) nav.hidden = slides.length <= 1;
+
     var dots = $('hero-dots');
     if (dots) {
-      dots.innerHTML = banners.map(function (b, idx) {
+      dots.innerHTML = slides.map(function (b, idx) {
         return '<button type="button" class="hero-dot' + (idx === ui.heroIndex ? ' is-active' : '') +
-          '" data-hero-dot="' + idx + '" aria-label="Ver banner ' + (idx + 1) + '" aria-selected="' + (idx === ui.heroIndex ? 'true' : 'false') + '"></button>';
+          '" data-hero-dot="' + idx + '" aria-label="Imagen ' + (idx + 1) + '" aria-selected="' + (idx === ui.heroIndex ? 'true' : 'false') + '"></button>';
       }).join('');
     }
+    var cnt = $('showcase-counter');
+    if (cnt) {
+      cnt.textContent = (ui.heroIndex + 1) + ' / ' + slides.length;
+      cnt.hidden = slides.length <= 1;
+    }
+
+    restartProgressBar(slides.length > 1 && !ui.heroPaused);
+  }
+
+  function restartProgressBar(run) {
+    var bar = $('showcase-progress-bar');
+    if (!bar) return;
+    bar.classList.remove('is-running');
+    void bar.offsetWidth;
+    if (run) bar.classList.add('is-running');
   }
 
   function stepHero(delta) {
-    var n = activeBanners().length;
+    var n = activeSlides().length;
     if (n <= 1) return;
     ui.heroIndex = (ui.heroIndex + delta + n) % n;
-    renderHero();
-  }
-  function startHeroAutoplay() {
-    clearInterval(ui.heroTimer);
-    ui.heroTimer = setInterval(function () {
-      if (!ui.heroPaused && activeBanners().length > 1 && !document.hidden && !ui.lightbox.open) stepHero(1);
-    }, 6500);
+    renderShowcase(false);
   }
 
-  /* ---------------- Categorías con flechas ‹ / › ---------------- */
+  function startHeroAutoplay() {
+    clearInterval(ui.heroTimer);
+    if (activeSlides().length <= 1) return;
+    restartProgressBar(!ui.heroPaused);
+    ui.heroTimer = setInterval(function () {
+      if (!ui.heroPaused && activeSlides().length > 1 && !document.hidden && ui.welcomeDismissed) {
+        stepHero(1);
+      }
+    }, SLIDE_INTERVAL_MS);
+  }
+
+  /* ---------------- Categorías ---------------- */
   function categoryCounts() {
     var counts = { all: 0 };
     activeProducts().forEach(function (p) {
@@ -378,39 +348,6 @@
       if (p.categoryId) counts[p.categoryId] = (counts[p.categoryId] || 0) + 1;
     });
     return counts;
-  }
-
-  function updateCatNavButtons() {
-    var strip = $('cat-strip'), prev = $('cat-prev'), next = $('cat-next');
-    if (!strip || !prev || !next) return;
-    var maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
-    prev.disabled = strip.scrollLeft <= 2;
-    next.disabled = maxScroll <= 2 || strip.scrollLeft >= maxScroll - 2;
-  }
-
-  function scrollCategoryStrip(dir) {
-    var strip = $('cat-strip');
-    if (!strip) return;
-    // Desplaza suavemente categoría por categoría (ancho promedio del chip + gap)
-    var chips = strip.querySelectorAll('.cat-chip');
-    var step = 165;
-    if (chips.length > 1) {
-      var targetChip = null;
-      var curLeft = strip.scrollLeft;
-      if (dir > 0) {
-        for (var i = 0; i < chips.length; i++) {
-          if (chips[i].offsetLeft > curLeft + 18) { targetChip = chips[i]; break; }
-        }
-        step = targetChip ? Math.max(120, targetChip.offsetLeft - curLeft) : Math.max(160, Math.round(strip.clientWidth * 0.55));
-      } else {
-        for (var j = chips.length - 1; j >= 0; j--) {
-          if (chips[j].offsetLeft < curLeft - 18) { targetChip = chips[j]; break; }
-        }
-        step = targetChip ? Math.max(120, curLeft - targetChip.offsetLeft) : Math.max(160, Math.round(strip.clientWidth * 0.55));
-      }
-    }
-    strip.scrollBy({ left: dir * step, behavior: 'smooth' });
-    setTimeout(updateCatNavButtons, 320);
   }
 
   function renderCategoryMenus() {
@@ -427,7 +364,6 @@
           U.icon(c.icon || 'tag') + '<span>' + U.escapeHtml(c.name) + '</span><span class="cat-chip-cnt tabular">' + (counts[c.id] || 0) + '</span></button>';
       });
       strip.innerHTML = html;
-      requestAnimationFrame(updateCatNavButtons);
     }
 
     var mega = $('mega-grid');
@@ -446,9 +382,9 @@
     if (sheetBody) {
       sheetBody.innerHTML =
         '<div>' +
-          '<div class="qv-section-label">Navegación rápida</div>' +
+          '<div class="qv-section-label">Navegación</div>' +
           '<div class="sheet-links">' +
-            '<a class="sheet-link" data-sheet-nav href="#inicio">' + U.icon('home') + '<span>Inicio</span></a>' +
+            '<a class="sheet-link" data-sheet-nav href="#inicio">' + U.icon('home') + '<span>Destacados</span></a>' +
             '<a class="sheet-link" data-sheet-nav href="#catalogo">' + U.icon('grid') + '<span>Catálogo</span></a>' +
             '<a class="sheet-link" data-sheet-nav href="#marcas">' + U.icon('tag') + '<span>Marcas</span></a>' +
             '<a class="sheet-link" data-sheet-nav href="#contacto">' + U.icon('pin') + '<span>Ubicación</span></a>' +
@@ -481,7 +417,7 @@
     }).join('');
   }
 
-  /* ---------------- Catálogo: tarjetas con hasta 3 fotos (object-fit: contain) ---------------- */
+  /* ---------------- Catálogo y productos ---------------- */
   function filteredProducts() {
     var q = U.normalizeText(ui.search);
     var list = activeProducts().filter(function (p) {
@@ -491,21 +427,26 @@
       if (q) {
         var cat = findCategory(p.categoryId);
         var brand = findBrand(p.brandId);
-        var varTxt = (p.variants || []).map(function (v) { return (v.label || '') + ' ' + (v.sku || ''); }).join(' ');
-        var hay = U.normalizeText([p.name, p.sku, p.description, cat && cat.name, brand && brand.name, varTxt].join(' '));
+        var varTxt = (p.variants || []).map(function (v) { return v.label || ''; }).join(' ');
+        var hay = U.normalizeText([p.name, p.description, cat && cat.name, brand && brand.name, varTxt].join(' '));
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     });
 
-    if (ui.sort === 'price-asc') list.sort(function (a, b) { return U.priceRange(a).min - U.priceRange(b).min; });
-    else if (ui.sort === 'price-desc') list.sort(function (a, b) { return U.priceRange(b).min - U.priceRange(a).min; });
-    else if (ui.sort === 'name-asc') list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'es'); });
-    else list.sort(function (a, b) {
-      var fa = a.featured ? 0 : 1, fb = b.featured ? 0 : 1;
-      if (fa !== fb) return fa - fb;
-      return (a.order || 0) - (b.order || 0);
-    });
+    if (ui.sort === 'price-asc') {
+      list.sort(function (a, b) { return U.priceRange(a).min - U.priceRange(b).min; });
+    } else if (ui.sort === 'price-desc') {
+      list.sort(function (a, b) { return U.priceRange(b).min - U.priceRange(a).min; });
+    } else if (ui.sort === 'name-asc') {
+      list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'es'); });
+    } else {
+      list.sort(function (a, b) {
+        var fa = a.featured ? 0 : 1, fb = b.featured ? 0 : 1;
+        if (fa !== fb) return fa - fb;
+        return (a.order || 0) - (b.order || 0);
+      });
+    }
     return list;
   }
 
@@ -519,8 +460,7 @@
     var def = b && U.BADGES[b];
     return def ? '<span class="badge badge-' + def.cls + '">' + U.escapeHtml(def.label) + '</span>' : '';
   }
-
-  function productSingleImgHtml(p, cat, imgIdx) {
+  function productMediaHtml(p, cat, imgIdx) {
     var imgs = resolvedProductImages(p);
     var idx = Math.max(0, Math.min(imgIdx || 0, Math.max(0, imgs.length - 1)));
     var src = imgs[idx] || '';
@@ -531,18 +471,33 @@
       '" loading="lazy" decoding="async" data-fb-kind="product" data-fb-label="' + U.escapeHtml(label) + '" data-fb-icon="' + U.escapeHtml(ico) + '">';
   }
 
+  function stepCardImage(productId, delta) {
+    var p = findProduct(productId);
+    if (!p) return;
+    var imgs = resolvedProductImages(p);
+    if (imgs.length <= 1) return;
+    var cur = ui.cardSlide[productId] || 0;
+    var next = (cur + delta + imgs.length) % imgs.length;
+    ui.cardSlide[productId] = next;
+    var card = document.querySelector('[data-card-id="' + CSS.escape(productId) + '"]');
+    if (!card) return;
+    var imgEl = card.querySelector('.card-media img');
+    if (imgEl) imgEl.src = imgs[next];
+    card.querySelectorAll('.card-slide-dot').forEach(function (d, i) { d.classList.toggle('is-active', i === next); });
+  }
+
+  /** Conteo de PRODUCTOS ÚNICOS en el carrito (ej.: 6 Cacao + 6 Arequipe = 2). */
+  function uniqueCartCount() {
+    var seen = {};
+    ui.cart.forEach(function (x) { if (x && x.qty > 0 && x.productId) seen[x.productId] = true; });
+    return Object.keys(seen).length;
+  }
+
   function cartQtyOf(productId, variantId) {
     for (var i = 0; i < ui.cart.length; i++) {
       if (ui.cart[i].productId === productId && ui.cart[i].variantId === variantId) return ui.cart[i].qty;
     }
     return 0;
-  }
-
-  /** Conteo de PRODUCTOS DISTINTOS en el carrito (ej.: 6 Cacao + 6 Arequipe = 2). */
-  function uniqueCartCount() {
-    var seen = {};
-    ui.cart.forEach(function (x) { if (x && x.qty > 0 && x.productId) seen[x.productId] = true; });
-    return Object.keys(seen).length;
   }
 
   function renderCardAction(p, v) {
@@ -551,7 +506,7 @@
     var inCart = cartQtyOf(p.id, v.id);
     if (inCart > 0) {
       var max = U.maxQty(v);
-      return '<div class="qty-stepper" aria-label="Cantidad en el carrito">' +
+      return '<div class="qty-stepper" aria-label="Cantidad en tu pedido">' +
         '<button type="button" data-step="-1" data-pid="' + U.escapeHtml(p.id) + '" data-vid="' + U.escapeHtml(v.id) + '" aria-label="Quitar uno">' + U.icon('minus') + '</button>' +
         '<span class="tabular">' + inCart + '</span>' +
         '<button type="button" data-step="1" data-pid="' + U.escapeHtml(p.id) + '" data-vid="' + U.escapeHtml(v.id) + '"' + (inCart >= max ? ' disabled' : '') + ' aria-label="Agregar uno">' + U.icon('plus') + '</button>' +
@@ -566,10 +521,6 @@
     var v = selectedVariantFor(p);
     var vs = p.variants || [];
     var st = U.variantStock(v);
-    var imgs = resolvedProductImages(p);
-    var slideIdx = ui.cardSlide[p.id] || 0;
-    if (slideIdx >= imgs.length) slideIdx = 0;
-
     var metaParts = [];
     if (cat) metaParts.push(cat.name);
     if (brand) metaParts.push(brand.name);
@@ -592,6 +543,9 @@
       varHtml = '<div class="card-single-var">' + U.escapeHtml(v.label) + '</div>';
     }
 
+    var imgs = resolvedProductImages(p);
+    var slideIdx = ui.cardSlide[p.id] || 0;
+    if (slideIdx >= imgs.length) slideIdx = 0;
     var multiNav = imgs.length > 1
       ? '<button type="button" class="card-slide-btn is-prev" data-card-slide="-1" data-pid="' + U.escapeHtml(p.id) + '" aria-label="Foto anterior">‹</button>' +
         '<button type="button" class="card-slide-btn is-next" data-card-slide="1" data-pid="' + U.escapeHtml(p.id) + '" aria-label="Foto siguiente">›</button>' +
@@ -603,7 +557,7 @@
     var usd = v ? v.priceUsd : 0;
     return '<article class="product-card' + (st === 'out' ? ' is-out' : '') + '" data-card-id="' + U.escapeHtml(p.id) + '">' +
       '<div class="card-media" data-zoom-pid="' + U.escapeHtml(p.id) + '" title="Toca para ampliar imagen">' +
-        productSingleImgHtml(p, cat, slideIdx) +
+        productMediaHtml(p, cat, slideIdx) +
         '<div class="card-badges">' + stockBadgeHtml(st) + extraBadgeHtml(p) + '</div>' +
         multiNav +
       '</div>' +
@@ -638,7 +592,7 @@
     if (!list.length) {
       grid.innerHTML = '<div class="empty-state">' + U.icon('search') +
         '<h3>No encontramos productos</h3>' +
-        '<p>Prueba con otra palabra o limpia los filtros activos para ver todo el catálogo.</p>' +
+        '<p>Prueba con otra palabra o quita los filtros activos para ver todo el catálogo.</p>' +
         '<button type="button" class="btn btn-primary btn-sm" id="empty-reset-btn">Ver todos los productos</button>' +
       '</div>';
       return;
@@ -677,167 +631,6 @@
     }
   }
 
-  function stepCardImage(productId, delta) {
-    var p = findProduct(productId);
-    if (!p) return;
-    var imgs = resolvedProductImages(p);
-    if (imgs.length <= 1) return;
-    var next = ((ui.cardSlide[productId] || 0) + delta + imgs.length) % imgs.length;
-    ui.cardSlide[productId] = next;
-
-    var card = document.querySelector('[data-card-id="' + CSS.escape(productId) + '"]');
-    if (!card) return;
-    var img = card.querySelector('.card-media > img');
-    if (img) img.src = imgs[next];
-    card.querySelectorAll('.card-slide-dot').forEach(function (d, i) { d.classList.toggle('is-active', i === next); });
-  }
-
-  /* ---------------- Visor ampliado con Zoom (Lightbox) ---------------- */
-  function applyLightboxTransform() {
-    var lb = ui.lightbox;
-    var img = $('lb-img'), vp = $('lb-viewport'), zVal = $('lb-zoom-val');
-    if (lb.scale <= 1) { lb.scale = 1; lb.tx = 0; lb.ty = 0; }
-    if (img) img.style.transform = 'translate3d(' + lb.tx + 'px,' + lb.ty + 'px,0) scale(' + lb.scale + ')';
-    if (vp) {
-      vp.classList.toggle('is-zoomed', lb.scale > 1);
-      vp.classList.toggle('is-dragging', lb.dragging);
-    }
-    if (zVal) zVal.textContent = Math.round(lb.scale * 100) + '%';
-  }
-
-  function renderLightboxImage() {
-    var lb = ui.lightbox;
-    if (!lb.images.length) return;
-    lb.scale = 1; lb.tx = 0; lb.ty = 0;
-    var img = $('lb-img');
-    if (img) { img.src = lb.images[lb.index]; img.alt = lb.title; }
-    if ($('lb-title')) $('lb-title').textContent = lb.title || '';
-    if ($('lb-counter')) $('lb-counter').textContent = lb.images.length > 1 ? ((lb.index + 1) + ' / ' + lb.images.length) : '';
-    if ($('lb-prev')) $('lb-prev').hidden = lb.images.length <= 1;
-    if ($('lb-next')) $('lb-next').hidden = lb.images.length <= 1;
-    applyLightboxTransform();
-  }
-
-  function openLightbox(images, startIndex, title) {
-    var clean = (images || []).filter(Boolean);
-    if (!clean.length) return;
-    ui.lightbox.open = true;
-    ui.lightbox.images = clean;
-    ui.lightbox.index = Math.max(0, Math.min(startIndex || 0, clean.length - 1));
-    ui.lightbox.title = title || '';
-    renderLightboxImage();
-    var modal = $('lightbox-modal');
-    if (modal) {
-      modal.hidden = false;
-      void modal.offsetWidth;
-      modal.classList.add('is-open');
-    }
-    syncOverlayState();
-  }
-
-  function closeLightbox() {
-    ui.lightbox.open = false;
-    var modal = $('lightbox-modal');
-    if (modal) {
-      modal.classList.remove('is-open');
-      setTimeout(function () { if (!ui.lightbox.open) modal.hidden = true; }, 220);
-    }
-    syncOverlayState();
-  }
-
-  function stepLightbox(delta) {
-    var lb = ui.lightbox;
-    if (lb.images.length <= 1) return;
-    lb.index = (lb.index + delta + lb.images.length) % lb.images.length;
-    renderLightboxImage();
-  }
-
-  function setLightboxZoom(nextScale) {
-    ui.lightbox.scale = Math.max(1, Math.min(4, Math.round(nextScale * 100) / 100));
-    if (ui.lightbox.scale === 1) { ui.lightbox.tx = 0; ui.lightbox.ty = 0; }
-    applyLightboxTransform();
-  }
-
-  function bindLightboxGestures() {
-    var vp = $('lb-viewport');
-    if (!vp) return;
-
-    vp.addEventListener('dblclick', function (e) {
-      e.preventDefault();
-      setLightboxZoom(ui.lightbox.scale > 1.2 ? 1 : 2.2);
-    });
-
-    vp.addEventListener('wheel', function (e) {
-      if (!ui.lightbox.open) return;
-      e.preventDefault();
-      setLightboxZoom(ui.lightbox.scale + (e.deltaY < 0 ? 0.35 : -0.35));
-    }, { passive: false });
-
-    vp.addEventListener('mousedown', function (e) {
-      if (ui.lightbox.scale <= 1) return;
-      ui.lightbox.dragging = true;
-      ui.lightbox.startX = e.clientX - ui.lightbox.tx;
-      ui.lightbox.startY = e.clientY - ui.lightbox.ty;
-      applyLightboxTransform();
-    });
-    window.addEventListener('mousemove', function (e) {
-      if (!ui.lightbox.dragging) return;
-      ui.lightbox.tx = e.clientX - ui.lightbox.startX;
-      ui.lightbox.ty = e.clientY - ui.lightbox.startY;
-      applyLightboxTransform();
-    });
-    window.addEventListener('mouseup', function () {
-      if (!ui.lightbox.dragging) return;
-      ui.lightbox.dragging = false;
-      applyLightboxTransform();
-    });
-
-    // Gestos táctiles: doble toque, pellizco (pinch-to-zoom) y arrastre
-    vp.addEventListener('touchstart', function (e) {
-      if (e.touches.length === 2) {
-        var dx = e.touches[0].clientX - e.touches[1].clientX;
-        var dy = e.touches[0].clientY - e.touches[1].clientY;
-        ui.lightbox.pinchDist = Math.hypot(dx, dy);
-        ui.lightbox.pinchScale = ui.lightbox.scale;
-        ui.lightbox.dragging = false;
-      } else if (e.touches.length === 1) {
-        var now = Date.now();
-        if (now - ui.lightbox.lastTap < 300) {
-          setLightboxZoom(ui.lightbox.scale > 1.2 ? 1 : 2.2);
-          ui.lightbox.lastTap = 0;
-          return;
-        }
-        ui.lightbox.lastTap = now;
-        if (ui.lightbox.scale > 1) {
-          ui.lightbox.dragging = true;
-          ui.lightbox.startX = e.touches[0].clientX - ui.lightbox.tx;
-          ui.lightbox.startY = e.touches[0].clientY - ui.lightbox.ty;
-        }
-      }
-    }, { passive: true });
-
-    vp.addEventListener('touchmove', function (e) {
-      if (e.touches.length === 2 && ui.lightbox.pinchDist > 0) {
-        e.preventDefault();
-        var dx = e.touches[0].clientX - e.touches[1].clientX;
-        var dy = e.touches[0].clientY - e.touches[1].clientY;
-        var dist = Math.hypot(dx, dy);
-        setLightboxZoom(ui.lightbox.pinchScale * (dist / ui.lightbox.pinchDist));
-      } else if (e.touches.length === 1 && ui.lightbox.dragging && ui.lightbox.scale > 1) {
-        e.preventDefault();
-        ui.lightbox.tx = e.touches[0].clientX - ui.lightbox.startX;
-        ui.lightbox.ty = e.touches[0].clientY - ui.lightbox.startY;
-        applyLightboxTransform();
-      }
-    }, { passive: false });
-
-    vp.addEventListener('touchend', function () {
-      ui.lightbox.dragging = false;
-      ui.lightbox.pinchDist = 0;
-      applyLightboxTransform();
-    }, { passive: true });
-  }
-
   /* ---------------- Marcas que vendemos ---------------- */
   function renderBrandsSection() {
     var grid = $('brands-grid');
@@ -855,16 +648,116 @@
       var logoSrc = b.logo ? U.safeUrl(U.resolveAsset(b.logo)) : '';
       var inner = logoSrc
         ? '<img src="' + U.escapeHtml(logoSrc) + '" alt="' + U.escapeHtml(b.name) + '" loading="lazy" decoding="async" data-fb-kind="brand" data-fb-label="' + U.escapeHtml(b.name) + '">'
-        : '<div class="brand-pending"><span class="brand-pending-top">' + U.icon('image') + '<span>' + U.escapeHtml(b.name) + '</span></span><span class="brand-pending-note">Logo pendiente</span></div>';
+        : '<div class="brand-wordmark"><span class="brand-wordmark-name">' + U.escapeHtml(b.name) + '</span><span class="brand-wordmark-sub">Marca aliada</span></div>';
       var tag = hasProducts ? 'button type="button"' : 'div';
       var closeTag = hasProducts ? '</button>' : '</div>';
-      return '<' + tag + ' class="brand-card' + (hasProducts ? ' is-clickable' : '') + (!logoSrc ? ' is-pending' : '') + '"' +
-        (hasProducts ? ' data-brand-pick="' + U.escapeHtml(b.id) + '" title="Filtrar productos de ' + U.escapeHtml(b.name) + '"' : '') +
+      return '<' + tag + ' class="brand-card' + (hasProducts ? ' is-clickable' : '') + '"' +
+        (hasProducts ? ' data-brand-pick="' + U.escapeHtml(b.id) + '" title="Ver productos de ' + U.escapeHtml(b.name) + '"' : '') +
         '>' + inner + closeTag;
     }).join('');
   }
 
-  /* ---------------- Modal de Vista Rápida ---------------- */
+  /* ---------------- Visor ampliado con Zoom (Lightbox pantalla completa) ---------------- */
+  function applyLightboxTransform() {
+    var img = $('lb-img');
+    var lb = ui.lightbox;
+    if (img) {
+      img.style.transform = 'translate(' + lb.tx + 'px, ' + lb.ty + 'px) scale(' + lb.scale + ')';
+      img.classList.toggle('is-dragging', lb.dragging);
+    }
+    var val = $('lb-zoom-val');
+    if (val) val.textContent = Math.round(lb.scale * 100) + '%';
+  }
+  function renderLightboxImage() {
+    var lb = ui.lightbox;
+    var src = lb.images[lb.index] || '';
+    lb.scale = 1; lb.tx = 0; lb.ty = 0;
+    var img = $('lb-img');
+    if (img) { img.src = src; img.alt = lb.title || 'Imagen ampliada'; }
+    if ($('lb-title')) $('lb-title').textContent = lb.title || '';
+    if ($('lb-counter')) $('lb-counter').textContent = lb.images.length > 1 ? ((lb.index + 1) + ' / ' + lb.images.length) : '';
+    if ($('lb-prev')) $('lb-prev').hidden = lb.images.length <= 1;
+    if ($('lb-next')) $('lb-next').hidden = lb.images.length <= 1;
+    applyLightboxTransform();
+  }
+  function openLightbox(images, startIndex, title) {
+    var list = (images || []).filter(Boolean);
+    if (!list.length) return;
+    ui.lightbox.open = true;
+    ui.lightbox.images = list;
+    ui.lightbox.index = Math.max(0, Math.min(startIndex || 0, list.length - 1));
+    ui.lightbox.title = title || '';
+    renderLightboxImage();
+    var modal = $('lightbox-modal');
+    if (modal) { modal.hidden = false; void modal.offsetWidth; modal.classList.add('is-open'); }
+    syncOverlayState();
+  }
+  function closeLightbox() {
+    ui.lightbox.open = false;
+    var modal = $('lightbox-modal');
+    if (modal) { modal.classList.remove('is-open'); setTimeout(function () { if (!ui.lightbox.open) modal.hidden = true; }, 220); }
+    syncOverlayState();
+  }
+  function stepLightbox(delta) {
+    var lb = ui.lightbox;
+    if (lb.images.length <= 1) return;
+    lb.index = (lb.index + delta + lb.images.length) % lb.images.length;
+    renderLightboxImage();
+  }
+  function setLightboxZoom(nextScale) {
+    ui.lightbox.scale = Math.max(1, Math.min(4, Math.round(nextScale * 100) / 100));
+    if (ui.lightbox.scale === 1) { ui.lightbox.tx = 0; ui.lightbox.ty = 0; }
+    applyLightboxTransform();
+  }
+  function bindLightboxGestures() {
+    var vp = $('lb-viewport');
+    if (!vp) return;
+    vp.addEventListener('dblclick', function (e) { e.preventDefault(); setLightboxZoom(ui.lightbox.scale > 1.2 ? 1 : 2.2); });
+    vp.addEventListener('wheel', function (e) {
+      if (!ui.lightbox.open) return;
+      e.preventDefault();
+      setLightboxZoom(ui.lightbox.scale + (e.deltaY < 0 ? 0.35 : -0.35));
+    }, { passive: false });
+    vp.addEventListener('mousedown', function (e) {
+      if (ui.lightbox.scale <= 1) return;
+      ui.lightbox.dragging = true; ui.lightbox.startX = e.clientX - ui.lightbox.tx; ui.lightbox.startY = e.clientY - ui.lightbox.ty;
+      applyLightboxTransform();
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!ui.lightbox.dragging) return;
+      ui.lightbox.tx = e.clientX - ui.lightbox.startX; ui.lightbox.ty = e.clientY - ui.lightbox.startY;
+      applyLightboxTransform();
+    });
+    window.addEventListener('mouseup', function () {
+      if (!ui.lightbox.dragging) return;
+      ui.lightbox.dragging = false; applyLightboxTransform();
+    });
+    vp.addEventListener('touchstart', function (e) {
+      if (e.touches.length === 2) {
+        ui.lightbox.pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        ui.lightbox.pinchScale = ui.lightbox.scale; ui.lightbox.dragging = false;
+      } else if (e.touches.length === 1) {
+        var now = Date.now();
+        if (now - ui.lightbox.lastTap < 300) { setLightboxZoom(ui.lightbox.scale > 1.2 ? 1 : 2.2); ui.lightbox.lastTap = 0; return; }
+        ui.lightbox.lastTap = now;
+        if (ui.lightbox.scale > 1) { ui.lightbox.dragging = true; ui.lightbox.startX = e.touches[0].clientX - ui.lightbox.tx; ui.lightbox.startY = e.touches[0].clientY - ui.lightbox.ty; }
+      }
+    }, { passive: true });
+    vp.addEventListener('touchmove', function (e) {
+      if (e.touches.length === 2 && ui.lightbox.pinchDist > 0) {
+        e.preventDefault();
+        var dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        setLightboxZoom(ui.lightbox.pinchScale * (dist / ui.lightbox.pinchDist));
+      } else if (e.touches.length === 1 && ui.lightbox.dragging && ui.lightbox.scale > 1) {
+        e.preventDefault();
+        ui.lightbox.tx = e.touches[0].clientX - ui.lightbox.startX; ui.lightbox.ty = e.touches[0].clientY - ui.lightbox.startY;
+        applyLightboxTransform();
+      }
+    }, { passive: false });
+    vp.addEventListener('touchend', function () { ui.lightbox.dragging = false; ui.lightbox.pinchDist = 0; applyLightboxTransform(); }, { passive: true });
+  }
+
+  /* ---------------- Vista Rápida ---------------- */
   function openQuickView(productId) {
     var p = findProduct(productId);
     if (!p) return;
@@ -875,10 +768,14 @@
     if (modal) { modal.hidden = false; void modal.offsetWidth; modal.classList.add('is-open'); }
     syncOverlayState();
   }
+
   function closeQuickView() {
     ui.quickView.productId = null;
     var modal = $('qv-modal');
-    if (modal) { modal.classList.remove('is-open'); setTimeout(function () { if (!ui.quickView.productId) modal.hidden = true; }, 220); }
+    if (modal) {
+      modal.classList.remove('is-open');
+      setTimeout(function () { if (!ui.quickView.productId) modal.hidden = true; }, 220);
+    }
     syncOverlayState();
   }
 
@@ -899,14 +796,12 @@
     var imgs = resolvedProductImages(p);
     if (ui.quickView.imgIdx >= imgs.length) ui.quickView.imgIdx = 0;
 
-    var sku = (v && v.sku) || p.sku || '';
     var usd = v ? v.priceUsd : 0;
     var waHref = generalWaUrl('Hola, El Punto del Repostero. Tengo una consulta sobre: ' + p.name + (v && v.label ? ' (' + v.label + ')' : '') + '.');
 
     var metaItems = [];
     if (cat) metaItems.push(cat.name);
     if (brand) metaItems.push(brand.name);
-    if (sku) metaItems.push('SKU: ' + sku);
 
     var thumbsHtml = imgs.length > 1
       ? '<div class="qv-thumbs">' + imgs.map(function (src, i) {
@@ -917,13 +812,13 @@
     box.innerHTML =
       '<div class="qv-media-col">' +
         '<div class="qv-media" data-qv-zoom="1" title="Toca para hacer zoom">' +
-          productSingleImgHtml(p, cat, ui.quickView.imgIdx) +
+          productMediaHtml(p, cat, ui.quickView.imgIdx) +
           '<div class="card-badges">' + stockBadgeHtml(st) + extraBadgeHtml(p) + '</div>' +
         '</div>' +
         thumbsHtml +
       '</div>' +
       '<div class="qv-info">' +
-        '<div class="qv-meta">' + U.escapeHtml(metaItems.join(' · ')) + '</div>' +
+        (metaItems.length ? '<div class="qv-meta">' + U.escapeHtml(metaItems.join(' · ')) + '</div>' : '') +
         '<h2 class="qv-title" id="qv-title">' + U.escapeHtml(p.name) + '</h2>' +
         (p.description ? '<p class="qv-desc">' + U.escapeHtml(p.description) + '</p>' : '') +
         '<div class="qv-price-box">' +
@@ -931,11 +826,14 @@
           '<span class="qv-price-bs tabular">' + U.escapeHtml(priceBsText(usd)) + '</span>' +
         '</div>' +
         (vs.length ? (
-          '<div><div class="qv-section-label">Presentación</div><div class="qv-variants">' + vs.map(function (it) {
-            var vst = U.variantStock(it);
-            return '<button type="button" class="qv-var-btn' + (v && it.id === v.id ? ' is-selected' : '') + (vst === 'out' ? ' is-var-out' : '') +
-              '" data-qv-var="' + U.escapeHtml(it.id) + '">' + U.escapeHtml(it.label) + '</button>';
-          }).join('') + '</div></div>'
+          '<div>' +
+            '<div class="qv-section-label">Presentación</div>' +
+            '<div class="qv-variants">' + vs.map(function (it) {
+              var vst = U.variantStock(it);
+              return '<button type="button" class="qv-var-btn' + (v && it.id === v.id ? ' is-selected' : '') + (vst === 'out' ? ' is-var-out' : '') +
+                '" data-qv-var="' + U.escapeHtml(it.id) + '">' + U.escapeHtml(it.label) + '</button>';
+            }).join('') + '</div>' +
+          '</div>'
         ) : '') +
         (st !== 'out' ? (
           '<div class="qv-qty-row">' +
@@ -945,6 +843,7 @@
               '<span class="tabular">' + ui.quickView.qty + '</span>' +
               '<button type="button" data-qv-qty="1"' + (ui.quickView.qty >= max ? ' disabled' : '') + ' aria-label="Aumentar">' + U.icon('plus') + '</button>' +
             '</div>' +
+            (typeof v.stockQty === 'number' && v.stockQty > 0 && v.stockQty <= 10 ? '<span class="card-meta tabular">Disponibles: ' + v.stockQty + '</span>' : '') +
           '</div>'
         ) : '') +
         '<div class="qv-actions">' +
@@ -953,26 +852,31 @@
           '</button>' +
           '<div class="qv-actions-row">' +
             '<a class="btn btn-secondary btn-sm" href="' + U.escapeHtml(waHref) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Asesoría / Dudas</span></a>' +
-            '<button type="button" class="btn btn-secondary btn-sm" id="qv-copy-link">' + U.icon('link') + '<span>Copiar enlace</span></button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" id="qv-copy-link">' + U.icon('link') + '<span>Compartir</span></button>' +
           '</div>' +
         '</div>' +
       '</div>';
   }
 
   function productShareUrl(productId) {
-    return window.location.href.split('?')[0].split('#')[0] + '?producto=' + encodeURIComponent(productId);
+    var base = window.location.href.split('?')[0].split('#')[0];
+    return base + '?producto=' + encodeURIComponent(productId);
   }
+
   function checkDeepLink() {
     var id = null;
-    try { id = new URLSearchParams(window.location.search).get('producto'); } catch (e) {}
+    try { id = new URLSearchParams(window.location.search).get('producto'); } catch (e) { /* noop */ }
     if (!id && window.location.hash) {
       var m = /^#producto=([^&]+)/.exec(window.location.hash);
       if (m) id = decodeURIComponent(m[1]);
     }
-    if (id && findProduct(id)) openQuickView(id);
+    if (id && findProduct(id)) {
+      dismissWelcome(true);
+      openQuickView(id);
+    }
   }
 
-  /* ---------------- Carrito (conteo por producto único + botón Vaciar) ---------------- */
+  /* ---------------- Carrito y Pedido por WhatsApp ---------------- */
   function loadCart() {
     var saved = S.getCart();
     ui.cart = Array.isArray(saved) ? saved.filter(function (x) { return x && x.productId && x.variantId && x.qty > 0; }) : [];
@@ -990,6 +894,7 @@
     });
     S.saveCart(ui.cart);
   }
+
   function cartLines() {
     var lines = [];
     ui.cart.forEach(function (item) {
@@ -1040,7 +945,7 @@
       if (deltaQty > 0) ui.cart.push({ productId: productId, variantId: variantId, qty: Math.min(max, deltaQty) });
     } else {
       var next = ui.cart[idx].qty + deltaQty;
-      if (next > max) { ui.cart[idx].qty = max; U.toast('Es todo el stock disponible (' + max + ')'); }
+      if (next > max) { ui.cart[idx].qty = max; U.toast('Es toda la cantidad disponible (' + max + ')'); }
       else if (next <= 0) ui.cart.splice(idx, 1);
       else ui.cart[idx].qty = next;
     }
@@ -1097,7 +1002,7 @@
       var cat = findCategory(l.product.categoryId);
       var max = U.maxQty(l.variant);
       return '<div class="cart-item">' +
-        '<div class="cart-thumb">' + productSingleImgHtml(l.product, cat, 0) + '</div>' +
+        '<div class="cart-thumb">' + productMediaHtml(l.product, cat, 0) + '</div>' +
         '<div>' +
           '<div class="cart-item-name">' + U.escapeHtml(l.name) + '</div>' +
           (l.variantLabel ? '<div class="cart-item-var">' + U.escapeHtml(l.variantLabel) + '</div>' : '') +
@@ -1148,7 +1053,7 @@
           '</div>' +
         '</div>' +
         '<div id="zone-field-wrap"' + (ui.checkout.deliveryMode === 'delivery' ? '' : ' hidden') + '>' +
-          '<label class="field-label" for="ck-zone">Zona / punto de referencia</label>' +
+          '<label class="field-label" for="ck-zone">Zona o punto de referencia</label>' +
           '<input class="field-input" id="ck-zone" name="zone" maxlength="140" placeholder="Ej. Alta Vista, Puerto Ordaz…" value="' + U.escapeHtml(ui.checkout.zone) + '">' +
         '</div>' +
         '<div>' +
@@ -1182,14 +1087,13 @@
     foot.innerHTML =
       '<div class="summary-box">' +
         '<div class="summary-row is-total"><span>Total USD</span><span class="tabular">' + U.escapeHtml(U.formatUsd(totalUsd)) + '</span></div>' +
-        '<div class="summary-row is-bs"><span>Equivalente Bs.' + (U.isValidRate(bcvSt.rate) ? ' (BCV ' + U.escapeHtml(U.formatBsNumber(bcvSt.rate)) + ')' : '') + '</span><span class="tabular">' + U.escapeHtml(totalBs ? U.formatBs(totalBs) : 'Por confirmar') + '</span></div>' +
+        '<div class="summary-row is-bs"><span>Equivalente Bs.' + (U.isValidRate(bcvSt.rate) ? ' (Tasa ' + U.escapeHtml(U.formatBsNumber(bcvSt.rate)) + ')' : '') + '</span><span class="tabular">' + U.escapeHtml(totalBs ? U.formatBs(totalBs) : 'Por confirmar') + '</span></div>' +
       '</div>' +
       '<button type="submit" form="checkout-form" class="btn btn-primary btn-lg btn-block" id="submit-order-btn"' + (ui.checkout.submitting ? ' disabled' : '') + '>' +
         '<span>' + (ui.checkout.submitting ? 'Enviando pedido…' : 'Enviar pedido') + '</span>' +
       '</button>';
   }
 
-  /* ---------------- Envío de pedido + Pantalla de Espera en Tiempo Real ---------------- */
   function validateCheckout() {
     var e = {};
     if (!String(ui.checkout.firstName || '').trim()) e.firstName = 'Rellena este campo';
@@ -1206,8 +1110,6 @@
     e.preventDefault();
     var lines = cartLines();
     if (!lines.length || ui.checkout.submitting) return;
-
-    // Desbloquear Web Audio y solicitar notificaciones dentro del gesto del usuario
     U.unlockAudio();
     U.requestNotificationPermission();
 
@@ -1254,7 +1156,6 @@
         renderCartDrawer();
         return;
       }
-      // Limpia el carrito y abre la pantalla de espera en tiempo real
       ui.cart = [];
       S.saveCart([]);
       updateCartBadge(false);
@@ -1271,32 +1172,29 @@
     updateActiveOrderPill();
     if (openModalNow) openTrackerModal();
 
-    if (order.status === 'pendiente' && S.supabase.isActive()) {
-      ui.unsubOrder = S.supabase.subscribeCustomerOrder(order.code, function (updated) {
+    if (order.status === 'pendiente' && S.cloud.isActive()) {
+      ui.unsubOrder = S.cloud.subscribeCustomerOrder(order.code, function (updated) {
         var prevStatus = ui.activeOrder && ui.activeOrder.status;
         ui.activeOrder = updated;
         S.set(ACTIVE_ORDER_KEY, { code: updated.code, order: updated, at: Date.now() });
         updateActiveOrderPill();
-
         if (prevStatus === 'pendiente' && updated.status !== 'pendiente') {
           var isRej = updated.status === 'rechazado';
           U.playAlertSound(isRej ? 'rejected' : 'accepted');
-          var notifTitle = isRej ? 'Pedido rechazado' : (updated.status === 'aceptado_con_condiciones' ? 'Pedido aceptado con condiciones' : '¡Pedido aceptado!');
-          U.notifyUser(notifTitle + ' · ' + updated.code, isRej ? (updated.rejectReason || '') : 'El Punto del Repostero respondió a tu pedido.');
+          var nt = isRej ? 'Pedido rechazado' : (updated.status === 'aceptado_con_condiciones' ? 'Pedido aceptado con condiciones' : '¡Pedido aceptado!');
+          U.notifyUser(nt + ' · ' + updated.code, isRej ? (updated.rejectReason || '') : 'El Punto del Repostero respondió a tu pedido.');
           if (!ui.trackerOpen) openTrackerModal();
           else renderTrackerModal();
-          stopTrackingOrder(); // estado final alcanzado
+          stopTrackingOrder();
         } else if (ui.trackerOpen) {
           renderTrackerModal();
         }
       });
     }
   }
-
   function stopTrackingOrder() {
     if (ui.unsubOrder) { try { ui.unsubOrder(); } catch (e) {} ui.unsubOrder = null; }
   }
-
   function updateActiveOrderPill() {
     var pill = $('active-order-pill'), txt = $('active-order-pill-text');
     if (!pill || !txt) return;
@@ -1305,7 +1203,6 @@
     txt.textContent = ui.activeOrder.code + ' · ' + (stMap[ui.activeOrder.status] || 'Ver pedido');
     pill.hidden = false;
   }
-
   function openTrackerModal() {
     ui.trackerOpen = true;
     renderTrackerModal();
@@ -1319,7 +1216,6 @@
     if (m) { m.classList.remove('is-open'); setTimeout(function () { if (!ui.trackerOpen) m.hidden = true; }, 220); }
     syncOverlayState();
   }
-
   function renderTrackerModal() {
     var box = $('tracker-body'), o = ui.activeOrder;
     if (!box || !o) return;
@@ -1335,17 +1231,11 @@
         '<span class="tracker-live-pill"><span class="pulse-dot"></span>Conectado en tiempo real</span>' +
         '<h2 id="tracker-title">Esperando confirmación de El Punto del Repostero…</h2>' +
         '<span class="tracker-code tabular">Código: ' + U.escapeHtml(o.code) + '</span>' +
-        '<p style="font-size:13.5px;color:var(--text-secondary)">Tu pedido ya fue enviado al panel del local. Mantén esta pantalla abierta: te avisaremos con sonido en cuanto respondan.</p>' +
-        '<div class="tracker-box is-neutral">' +
-          '<span class="tracker-box-label">Resumen (' + U.escapeHtml(U.formatUsd(o.totalUsd)) + (o.totalBs ? ' · ' + U.escapeHtml(U.formatBs(o.totalBs)) : '') + ')</span>' +
-          itemsSummary +
-        '</div>' +
-        '<div class="tracker-actions">' +
-          '<button type="button" class="btn btn-secondary btn-block" id="tracker-minimize">Seguir viendo el catálogo mientras espero</button>' +
-        '</div>';
+        '<p style="font-size:13.5px;color:var(--text-secondary)">Tu pedido ya fue enviado al local. Mantén esta pantalla abierta: sonará una alerta apenas respondan.</p>' +
+        '<div class="tracker-box is-neutral"><span class="tracker-box-label">Resumen (' + U.escapeHtml(U.formatUsd(o.totalUsd)) + (o.totalBs ? ' · ' + U.escapeHtml(U.formatBs(o.totalBs)) : '') + ')</span>' + itemsSummary + '</div>' +
+        '<div class="tracker-actions"><button type="button" class="btn btn-secondary btn-block" id="tracker-minimize">Seguir viendo el catálogo mientras espero</button></div>';
       return;
     }
-
     if (o.status === 'aceptado') {
       var msgAcc = 'Hola, El Punto del Repostero. Gracias por aceptar mi pedido ' + o.code + '. Quedo atento(a) para coordinar el pago y la hora de retiro.';
       var hrefAcc = 'https://wa.me/' + waNum + '?text=' + encodeURIComponent(msgAcc);
@@ -1354,17 +1244,13 @@
         '<h2 id="tracker-title">Pedido aceptado</h2>' +
         '<span class="tracker-code tabular">Código: ' + U.escapeHtml(o.code) + '</span>' +
         '<p style="font-size:14px;color:var(--text-primary)"><strong>¡Confirmado!</strong> El Punto del Repostero se pondrá en contacto contigo por WhatsApp para coordinar el pago y la hora de retiro en el local.</p>' +
-        '<div class="tracker-box is-neutral">' +
-          '<span class="tracker-box-label">Total confirmado: ' + U.escapeHtml(U.formatUsd(o.totalUsd)) + (o.totalBs ? ' · ' + U.escapeHtml(U.formatBs(o.totalBs)) : '') + '</span>' +
-          itemsSummary +
-        '</div>' +
+        '<div class="tracker-box is-neutral"><span class="tracker-box-label">Total confirmado: ' + U.escapeHtml(U.formatUsd(o.totalUsd)) + (o.totalBs ? ' · ' + U.escapeHtml(U.formatBs(o.totalBs)) : '') + '</span>' + itemsSummary + '</div>' +
         '<div class="tracker-actions">' +
           '<a class="btn btn-wa btn-block" href="' + U.escapeHtml(hrefAcc) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Escribir primero por WhatsApp (opcional)</span></a>' +
           '<button type="button" class="btn btn-secondary btn-block" id="tracker-finish-btn">Volver al catálogo</button>' +
         '</div>';
       return;
     }
-
     if (o.status === 'aceptado_con_condiciones') {
       var msgCond = 'Hola, El Punto del Repostero. Mi pedido ' + o.code + ' fue aceptado con condiciones. ¿Me podrían indicar cuáles son las condiciones para coordinar?';
       var hrefCond = 'https://wa.me/' + waNum + '?text=' + encodeURIComponent(msgCond);
@@ -1372,39 +1258,32 @@
         '<div class="tracker-icon-circle is-cond">' + U.icon('alert') + '</div>' +
         '<h2 id="tracker-title">Pedido aceptado con condiciones</h2>' +
         '<span class="tracker-code tabular">Código: ' + U.escapeHtml(o.code) + '</span>' +
-        '<p style="font-size:14px;color:var(--text-secondary)">Tu pedido fue aprobado con observaciones. Escríbenos por WhatsApp para confirmar los detalles.</p>' +
-        (o.adminNote ? '<div class="tracker-box is-cond"><span class="tracker-box-label">Nota del administrador</span>' + U.escapeHtml(o.adminNote) + '</div>' : '') +
+        '<p style="font-size:14px;color:var(--text-secondary)">Tu pedido fue aprobado con observaciones. Escríbenos por WhatsApp para coordinar las condiciones.</p>' +
+        (o.adminNote ? '<div class="tracker-box is-cond"><span class="tracker-box-label">Nota de la tienda</span>' + U.escapeHtml(o.adminNote) + '</div>' : '') +
         '<div class="tracker-actions">' +
           '<a class="btn btn-wa btn-block" href="' + U.escapeHtml(hrefCond) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Consultar condiciones por WhatsApp</span></a>' +
           '<button type="button" class="btn btn-secondary btn-block" id="tracker-finish-btn">Volver al catálogo</button>' +
         '</div>';
       return;
     }
-
-    // Rechazado
     box.innerHTML =
       '<div class="tracker-icon-circle is-rej">' + U.icon('xCircle') + '</div>' +
       '<h2 id="tracker-title" style="color:var(--state-danger)">Pedido rechazado</h2>' +
       '<span class="tracker-code tabular">Código: ' + U.escapeHtml(o.code) + '</span>' +
-      '<div class="tracker-box is-rej">' +
-        '<span class="tracker-box-label">Motivo indicado por la tienda</span>' +
-        '<strong>' + U.escapeHtml(o.rejectReason || 'No fue posible procesar el pedido en este momento.') + '</strong>' +
-      '</div>' +
+      '<div class="tracker-box is-rej"><span class="tracker-box-label">Motivo indicado por la tienda</span><strong>' + U.escapeHtml(o.rejectReason || 'No fue posible procesar el pedido en este momento.') + '</strong></div>' +
       '<div class="tracker-actions">' +
-        '<a class="btn btn-secondary btn-block" href="' + U.escapeHtml(generalWaUrl('Hola, El Punto del Repostero. Tengo una duda sobre mi pedido ' + o.code + '.')) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Consultar por WhatsApp</span></a>' +
+        '<a class="btn btn-secondary btn-block" href="' + U.escapeHtml(generalWaUrl('Hola, El Punto del Repostero. Tengo una consulta sobre mi pedido ' + o.code + '.')) + '" target="_blank" rel="noopener noreferrer">' + U.icon('whatsapp') + '<span>Consultar por WhatsApp</span></a>' +
         '<button type="button" class="btn btn-primary btn-block" id="tracker-finish-btn">Volver al catálogo</button>' +
       '</div>';
   }
-
   function restoreActiveOrderIfRecent() {
     var saved = S.get(ACTIVE_ORDER_KEY, null);
     if (!saved || !saved.code || !saved.order) return;
-    // Conserva el seguimiento hasta por 12 horas
     if (Date.now() - (saved.at || 0) > 12 * 3600 * 1000) { S.remove(ACTIVE_ORDER_KEY); return; }
     ui.activeOrder = saved.order;
     updateActiveOrderPill();
-    if (S.supabase.isActive()) {
-      S.supabase.fetchOrderByCode(saved.code).then(function (fresh) {
+    if (S.cloud.isActive()) {
+      S.cloud.fetchOrderByCode(saved.code).then(function (fresh) {
         if (!fresh) return;
         ui.activeOrder = fresh;
         S.set(ACTIVE_ORDER_KEY, { code: fresh.code, order: fresh, at: Date.now() });
@@ -1413,8 +1292,6 @@
       }, function () {});
     }
   }
-
-  /* ---------------- Modal Bases Legales ---------------- */
   function openLegalModal() {
     ui.legalOpen = true;
     var m = $('legal-modal');
@@ -1428,29 +1305,36 @@
     syncOverlayState();
   }
 
-  /* ---------------- Mega menú, Bottom Sheet y Backdrop ---------------- */
+  /* ---------------- Mega menú y Menú móvil ---------------- */
   function toggleMega(force) {
     ui.megaOpen = typeof force === 'boolean' ? force : !ui.megaOpen;
-    if ($('mega-menu')) $('mega-menu').hidden = !ui.megaOpen;
-    if ($('mega-trigger')) $('mega-trigger').setAttribute('aria-expanded', String(ui.megaOpen));
+    var menu = $('mega-menu');
+    var trig = $('mega-trigger');
+    if (menu) menu.hidden = !ui.megaOpen;
+    if (trig) trig.setAttribute('aria-expanded', String(ui.megaOpen));
   }
+
   function openMobileSheet() {
     ui.sheetOpen = true;
     var sheet = $('mobile-sheet');
+    var btn = $('mobile-sheet-open');
     if (sheet) { sheet.classList.add('is-open'); sheet.setAttribute('aria-hidden', 'false'); }
-    if ($('mobile-sheet-open')) $('mobile-sheet-open').setAttribute('aria-expanded', 'true');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
     syncOverlayState();
   }
   function closeMobileSheet() {
     ui.sheetOpen = false;
     var sheet = $('mobile-sheet');
+    var btn = $('mobile-sheet-open');
     if (sheet) { sheet.classList.remove('is-open'); sheet.setAttribute('aria-hidden', 'true'); sheet.style.transform = ''; }
-    if ($('mobile-sheet-open')) $('mobile-sheet-open').setAttribute('aria-expanded', 'false');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
     syncOverlayState();
   }
+
   function syncOverlayState() {
     var any = ui.cartOpen || ui.sheetOpen || !!ui.quickView.productId || ui.legalOpen || ui.trackerOpen || ui.lightbox.open;
-    if ($('backdrop')) $('backdrop').classList.toggle('is-open', any && !ui.lightbox.open);
+    var bd = $('backdrop');
+    if (bd) bd.classList.toggle('is-open', any && !ui.lightbox.open);
     document.body.classList.toggle('no-scroll', any);
     if ($('float-stack')) $('float-stack').classList.toggle('is-hidden', any);
     if ($('float-left-stack')) $('float-left-stack').classList.toggle('is-hidden', any);
@@ -1460,10 +1344,18 @@
     ui.category = catId || 'all';
     renderCategoryMenus();
     renderCatalog();
-    if (scrollToCatalog && $('catalogo')) $('catalogo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (scrollToCatalog) {
+      var el = $('catalogo');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
+
   function resetFilters() {
-    ui.category = 'all'; ui.brand = ''; ui.search = ''; ui.sort = 'featured'; ui.onlyAvailable = false;
+    ui.category = 'all';
+    ui.brand = '';
+    ui.search = '';
+    ui.sort = 'featured';
+    ui.onlyAvailable = false;
     if ($('search-input')) $('search-input').value = '';
     if ($('mob-search-input')) $('mob-search-input').value = '';
     if ($('brand-filter')) $('brand-filter').value = '';
@@ -1476,14 +1368,13 @@
   /* ---------------- Íconos estáticos ---------------- */
   function hydrateStaticIcons() {
     var map = {
-      'welcome-enter-ico': 'chevronRight',
+      'welcome-enter-ico': 'arrowRight',
       'bcv-refresh': 'refresh',
       'top-location-ico': 'pin',
       'mega-chevron': 'chevronDown',
       'search-jump-btn': 'search',
       'header-wa-ico': 'whatsapp',
       'header-cart-ico': 'cart',
-      'float-cart-ico': 'cart',
       'mobile-sheet-open': 'menu',
       'mob-search-ico': 'search',
       'mob-search-close': 'close',
@@ -1492,31 +1383,49 @@
       'search-ico': 'search',
       'search-clear': 'close',
       'float-wa-ico': 'whatsapp',
+      'float-cart-ico': 'cart',
       'scroll-top-btn': 'arrowUp',
       'qv-close': 'close',
-      'legal-close': 'close',
       'legal-ico': 'shield',
+      'legal-close': 'close',
       'tracker-close': 'close',
       'cart-close-btn': 'close',
       'mobile-sheet-close': 'close'
     };
-    Object.keys(map).forEach(function (id) { var el = $(id); if (el) el.innerHTML = U.icon(map[id]); });
+    Object.keys(map).forEach(function (id) {
+      var el = $(id);
+      if (el) el.innerHTML = U.icon(map[id]);
+    });
     if ($('schedule-title')) $('schedule-title').innerHTML = U.icon('clock') + '<span>Horario de atención</span>';
   }
 
-  /* ---------------- Enlace de eventos ---------------- */
+  /* ---------------- Eventos ---------------- */
   function bindEvents() {
+    // Entrar desde el Full Hero
+    var enterBtn = $('welcome-enter-btn');
+    if (enterBtn) enterBtn.addEventListener('click', function () { dismissWelcome(false); });
+
+    // Cambio de tema (claro predeterminado / oscuro opcional)
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('[data-theme-toggle]')) {
+        U.toggleTheme();
+      }
+    });
+
+    // BCV refresh (sin la palabra "fija")
     $('bcv-refresh').addEventListener('click', function () {
       BCV.refreshRate(true).then(function (st) {
-        if (U.isValidRate(st.rate)) U.toast('Tasa BCV: ' + U.formatBs(st.rate), 'ok');
+        U.toast('Tasa BCV: ' + (U.isValidRate(st.rate) ? U.formatBs(st.rate) : 'por confirmar'), st.source === 'live' ? 'ok' : '');
       });
     });
 
-    // Flechas de categorías ‹ / ›
-    $('cat-prev').addEventListener('click', function () { scrollCategoryStrip(-1); });
-    $('cat-next').addEventListener('click', function () { scrollCategoryStrip(1); });
-    $('cat-strip').addEventListener('scroll', U.debounce(updateCatNavButtons, 60), { passive: true });
-    window.addEventListener('resize', U.debounce(updateCatNavButtons, 120), { passive: true });
+    // Flechas suaves de categorías (‹ y ›)
+    function scrollCats(dir) {
+      var strip = $('cat-strip');
+      if (strip) strip.scrollBy({ left: dir * 210, behavior: 'smooth' });
+    }
+    if ($('cat-prev')) $('cat-prev').addEventListener('click', function () { scrollCats(-1); });
+    if ($('cat-next')) $('cat-next').addEventListener('click', function () { scrollCats(1); });
 
     // Mega menú
     $('mega-trigger').addEventListener('click', function (e) { e.stopPropagation(); toggleMega(); });
@@ -1548,8 +1457,11 @@
     $('search-input').addEventListener('input', function (e) { onSearchInput(e.target.value); });
     $('mob-search-input').addEventListener('input', function (e) { onSearchInput(e.target.value); });
     $('search-clear').addEventListener('click', function () {
-      ui.search = ''; $('search-input').value = ''; $('mob-search-input').value = '';
-      renderCatalog(); $('search-input').focus();
+      ui.search = '';
+      $('search-input').value = '';
+      $('mob-search-input').value = '';
+      renderCatalog();
+      $('search-input').focus();
     });
 
     $('brand-filter').addEventListener('change', function (e) { ui.brand = e.target.value; renderCatalog(); });
@@ -1557,27 +1469,32 @@
     $('avail-only').addEventListener('change', function (e) { ui.onlyAvailable = e.target.checked; renderCatalog(); });
     $('clear-filters-btn').addEventListener('click', resetFilters);
 
-    // Hero carrusel
+    // Carrusel de 5 fotos (3 s)
     $('hero-prev').addEventListener('click', function () { stepHero(-1); startHeroAutoplay(); });
     $('hero-next').addEventListener('click', function () { stepHero(1); startHeroAutoplay(); });
     $('hero-dots').addEventListener('click', function (e) {
       var btn = e.target.closest('[data-hero-dot]');
       if (!btn) return;
       ui.heroIndex = parseInt(btn.getAttribute('data-hero-dot'), 10) || 0;
-      renderHero(); startHeroAutoplay();
+      renderShowcase(false);
+      startHeroAutoplay();
     });
-    var heroShell = $('hero-shell');
-    heroShell.addEventListener('mouseenter', function () { ui.heroPaused = true; });
-    heroShell.addEventListener('mouseleave', function () { ui.heroPaused = false; });
-    var swipeX0 = null;
-    heroShell.addEventListener('touchstart', function (e) { swipeX0 = e.touches[0].clientX; }, { passive: true });
-    heroShell.addEventListener('touchend', function (e) {
-      if (swipeX0 == null) return;
-      var dx = e.changedTouches[0].clientX - swipeX0; swipeX0 = null;
-      if (Math.abs(dx) > 48) { stepHero(dx < 0 ? 1 : -1); startHeroAutoplay(); }
-    }, { passive: true });
 
-    // Carrito (botón header + botón flotante esquina inferior derecha + botón Vaciar)
+    var frame = $('showcase-frame');
+    if (frame) {
+      frame.addEventListener('mouseenter', function () { ui.heroPaused = true; restartProgressBar(false); });
+      frame.addEventListener('mouseleave', function () { ui.heroPaused = false; startHeroAutoplay(); });
+      var swipeX0 = null;
+      frame.addEventListener('touchstart', function (e) { swipeX0 = e.touches[0].clientX; }, { passive: true });
+      frame.addEventListener('touchend', function (e) {
+        if (swipeX0 == null) return;
+        var dx = e.changedTouches[0].clientX - swipeX0;
+        swipeX0 = null;
+        if (Math.abs(dx) > 45) { stepHero(dx < 0 ? 1 : -1); startHeroAutoplay(); }
+      }, { passive: true });
+    }
+
+    // Carrito flotante + header + Vaciar
     $('cart-open-btn').addEventListener('click', openCart);
     $('float-cart-btn').addEventListener('click', openCart);
     $('cart-close-btn').addEventListener('click', closeCart);
@@ -1608,9 +1525,7 @@
     $('lb-zoom-in').addEventListener('click', function () { setLightboxZoom(ui.lightbox.scale + 0.5); });
     $('lb-zoom-out').addEventListener('click', function () { setLightboxZoom(ui.lightbox.scale - 0.5); });
     $('lb-zoom-reset').addEventListener('click', function () { setLightboxZoom(1); });
-    $('lb-stage').addEventListener('click', function (e) {
-      if (e.target === $('lb-stage') || e.target === $('lb-viewport')) closeLightbox();
-    });
+    $('lb-stage').addEventListener('click', function (e) { if (e.target === $('lb-stage') || e.target === $('lb-viewport')) closeLightbox(); });
     bindLightboxGestures();
 
     // Modales auxiliares
@@ -1637,17 +1552,21 @@
       if (ui.quickView.productId) closeQuickView();
     });
 
-    // Bottom sheet swipe down
     var handle = $('sheet-handle'), sheetEl = $('mobile-sheet'), y0 = null;
     handle.addEventListener('touchstart', function (e) { y0 = e.touches[0].clientY; sheetEl.style.transition = 'none'; }, { passive: true });
-    handle.addEventListener('touchmove', function (e) { if (y0 != null) sheetEl.style.transform = 'translateY(' + Math.max(0, e.touches[0].clientY - y0) + 'px)'; }, { passive: true });
+    handle.addEventListener('touchmove', function (e) {
+      if (y0 == null) return;
+      var dy = Math.max(0, e.touches[0].clientY - y0);
+      sheetEl.style.transform = 'translateY(' + dy + 'px)';
+    }, { passive: true });
     handle.addEventListener('touchend', function (e) {
       if (y0 == null) return;
-      var dy = e.changedTouches[0].clientY - y0; y0 = null; sheetEl.style.transition = '';
+      var dy = e.changedTouches[0].clientY - y0;
+      y0 = null;
+      sheetEl.style.transition = '';
       if (dy > 90) closeMobileSheet(); else sheetEl.style.transform = '';
     }, { passive: true });
 
-    // Teclado
     document.addEventListener('keydown', function (e) {
       if (ui.lightbox.open) {
         if (e.key === 'Escape') closeLightbox();
@@ -1657,30 +1576,38 @@
         else if (e.key === '-') setLightboxZoom(ui.lightbox.scale - 0.5);
         return;
       }
-      if (e.key === 'Escape') {
-        if (ui.legalOpen) closeLegalModal();
-        else if (ui.trackerOpen) closeTrackerModal();
-        else if (ui.megaOpen) toggleMega(false);
-        else if (ui.quickView.productId) closeQuickView();
-        else if (ui.cartOpen) closeCart();
-        else if (ui.sheetOpen) closeMobileSheet();
-      }
+      if (e.key !== 'Escape') return;
+      if (ui.legalOpen) closeLegalModal();
+      else if (ui.trackerOpen) closeTrackerModal();
+      else if (ui.megaOpen) toggleMega(false);
+      else if (ui.quickView.productId) closeQuickView();
+      else if (ui.cartOpen) closeCart();
+      else if (ui.sheetOpen) closeMobileSheet();
     });
 
-    // Delegación general de clics
+    // Delegación de clics
     document.addEventListener('click', function (e) {
       var t = e.target;
 
-      // Hero banner → Zoom Lightbox
+      // CTA de carrusel
+      var hCta = t.closest('[data-hero-cta]');
+      if (hCta) {
+        var href = hCta.getAttribute('href') || '';
+        var m = /categoria=([^&#]+)/.exec(href);
+        if (m) { e.preventDefault(); selectCategory(decodeURIComponent(m[1]), true); }
+        return;
+      }
+
+      // Clic en imagen del Carrusel Full Hero → Zoom Lightbox
       var hZoom = t.closest('[data-hero-zoom]');
-      if (hZoom) {
-        var allHeroImgs = activeBanners().map(function (b) {
+      if (hZoom && !t.closest('button') && !t.closest('a')) {
+        var allHeroImgs = activeSlides().map(function (b) {
           var p = (window.innerWidth < 768 && b.imageMobile) ? b.imageMobile : (b.imageDesktop || b.imageMobile || '');
           return p ? U.safeUrl(U.resolveAsset(p)) : '';
         }).filter(Boolean);
         var curSrc = hZoom.getAttribute('data-hero-zoom');
-        var idx = Math.max(0, allHeroImgs.indexOf(curSrc));
-        openLightbox(allHeroImgs.length ? allHeroImgs : [curSrc], idx, hZoom.getAttribute('data-hero-title') || 'Destacado');
+        var hIdx = Math.max(0, allHeroImgs.indexOf(curSrc));
+        openLightbox(allHeroImgs.length ? allHeroImgs : [curSrc], hIdx, hZoom.getAttribute('data-hero-title') || 'Destacado');
         return;
       }
 
@@ -1692,7 +1619,7 @@
         return;
       }
 
-      // Clic en imagen de producto en tarjeta → Zoom Lightbox (o Vista Rápida si no tiene foto)
+      // Clic en imagen de tarjeta → Zoom Lightbox (o Vista Rápida si no hay foto)
       var pZoom = t.closest('[data-zoom-pid]');
       if (pZoom) {
         var zpid = pZoom.getAttribute('data-zoom-pid');
@@ -1702,15 +1629,6 @@
           if (zImgs.length) openLightbox(zImgs, ui.cardSlide[zpid] || 0, zp.name);
           else openQuickView(zpid);
         }
-        return;
-      }
-
-      // CTA de hero con filtro de categoría
-      var hCta = t.closest('[data-hero-cta]');
-      if (hCta) {
-        var href = hCta.getAttribute('href') || '';
-        var m = /categoria=([^&#]+)/.exec(href);
-        if (m) { e.preventDefault(); selectCategory(decodeURIComponent(m[1]), true); }
         return;
       }
 
@@ -1735,7 +1653,7 @@
       var addBtn = t.closest('[data-add-pid]');
       if (addBtn) {
         addToCart(addBtn.getAttribute('data-add-pid'), addBtn.getAttribute('data-add-vid'), 1);
-        U.toast('Agregado al carrito');
+        U.toast('Agregado a tu pedido');
         return;
       }
 
@@ -1749,7 +1667,10 @@
       if (remBtn) {
         var rpid = remBtn.getAttribute('data-remove-pid'), rvid = remBtn.getAttribute('data-remove-vid');
         ui.cart = ui.cart.filter(function (x) { return !(x.productId === rpid && x.variantId === rvid); });
-        S.saveCart(ui.cart); updateCartBadge(false); refreshSingleCard(rpid); renderCartDrawer();
+        S.saveCart(ui.cart);
+        updateCartBadge(false);
+        refreshSingleCard(rpid);
+        renderCartDrawer();
         return;
       }
 
@@ -1768,31 +1689,6 @@
         return;
       }
 
-      var qvVar = t.closest('[data-qv-var]');
-      if (qvVar) {
-        ui.quickView.variantId = qvVar.getAttribute('data-qv-var');
-        ui.selectedVariants[ui.quickView.productId] = ui.quickView.variantId;
-        ui.quickView.qty = 1;
-        renderQuickView(); refreshSingleCard(ui.quickView.productId);
-        return;
-      }
-
-      var qvQty = t.closest('[data-qv-qty]');
-      if (qvQty) { ui.quickView.qty += parseInt(qvQty.getAttribute('data-qv-qty'), 10); renderQuickView(); return; }
-
-      if (t.closest('#qv-add-btn')) {
-        addToCart(ui.quickView.productId, ui.quickView.variantId, ui.quickView.qty);
-        U.toast('Agregado al carrito', 'ok');
-        closeQuickView();
-        return;
-      }
-      if (t.closest('#qv-copy-link')) {
-        U.copyText(productShareUrl(ui.quickView.productId)).then(function (ok) {
-          U.toast(ok ? 'Enlace copiado al portapapeles' : 'No se pudo copiar el enlace', ok ? 'ok' : 'error');
-        });
-        return;
-      }
-
       if (t.closest('#open-legal-btn')) { e.preventDefault(); openLegalModal(); return; }
       if (t.closest('#tracker-minimize')) { closeTrackerModal(); return; }
       if (t.closest('#tracker-finish-btn')) {
@@ -1804,17 +1700,66 @@
         return;
       }
 
+      var qvVar = t.closest('[data-qv-var]');
+      if (qvVar) {
+        ui.quickView.variantId = qvVar.getAttribute('data-qv-var');
+        ui.selectedVariants[ui.quickView.productId] = ui.quickView.variantId;
+        ui.quickView.qty = 1;
+        renderQuickView();
+        refreshSingleCard(ui.quickView.productId);
+        return;
+      }
+
+      var qvQty = t.closest('[data-qv-qty]');
+      if (qvQty) {
+        ui.quickView.qty += parseInt(qvQty.getAttribute('data-qv-qty'), 10);
+        renderQuickView();
+        return;
+      }
+
+      if (t.closest('#qv-add-btn')) {
+        addToCart(ui.quickView.productId, ui.quickView.variantId, ui.quickView.qty);
+        U.toast('Agregado a tu pedido', 'ok');
+        closeQuickView();
+        return;
+      }
+
+      if (t.closest('#qv-copy-link')) {
+        U.copyText(productShareUrl(ui.quickView.productId)).then(function (ok) {
+          U.toast(ok ? 'Enlace copiado' : 'No se pudo copiar el enlace', ok ? 'ok' : 'error');
+        });
+        return;
+      }
+
       var bPick = t.closest('[data-brand-pick]');
       if (bPick) {
         ui.brand = bPick.getAttribute('data-brand-pick');
         ui.category = 'all';
-        renderBrandFilterSelect(); renderCategoryMenus(); renderCatalog();
+        renderBrandFilterSelect();
+        renderCategoryMenus();
+        renderCatalog();
         $('catalogo').scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
 
       if (t.closest('#empty-reset-btn')) { resetFilters(); return; }
       if (t.closest('#cart-browse-btn')) { closeCart(); $('catalogo').scrollIntoView({ behavior: 'smooth' }); return; }
+      if (t.closest('#copy-order-msg') && ui.lastOrder) {
+        U.copyText(ui.lastOrder.message).then(function (ok) {
+          U.toast(ok ? 'Mensaje del pedido copiado' : 'No se pudo copiar', ok ? 'ok' : 'error');
+        });
+        return;
+      }
+      if (t.closest('#clear-cart-after-order')) {
+        ui.cart = [];
+        ui.lastOrder = null;
+        S.saveCart([]);
+        updateCartBadge(false);
+        renderCatalog();
+        renderCartDrawer();
+        U.toast('Carrito vaciado');
+        return;
+      }
     });
 
     document.addEventListener('change', function (e) {
@@ -1825,9 +1770,12 @@
         refreshSingleCard(pid);
         return;
       }
-      if (e.target.name === 'deliveryMode') { ui.checkout.deliveryMode = e.target.value; renderCartDrawer(); }
-      else if (e.target.id === 'ck-payment') { ui.checkout.payment = e.target.value; }
-      else if (e.target.id === 'ck-legal') {
+      if (e.target.name === 'deliveryMode') {
+        ui.checkout.deliveryMode = e.target.value;
+        renderCartDrawer();
+      } else if (e.target.id === 'ck-payment') {
+        ui.checkout.payment = e.target.value;
+      } else if (e.target.id === 'ck-legal') {
         ui.checkout.acceptedPolicies = e.target.checked;
         if (e.target.checked && ui.checkout.errors.acceptedPolicies) { delete ui.checkout.errors.acceptedPolicies; renderCartDrawer(); }
       }
@@ -1859,8 +1807,22 @@
     });
 
     S.on(function (evt) {
-      if (evt.type === 'cart') { loadCart(); updateCartBadge(false); renderCatalog(); if (ui.cartOpen) renderCartDrawer(); return; }
-      if (evt.type === 'sync' || evt.type === 'data') { pruneCart(); renderAll(); }
+      if (evt.type === 'cart') {
+        loadCart();
+        updateCartBadge(false);
+        renderCatalog();
+        if (ui.cartOpen) renderCartDrawer();
+        return;
+      }
+      if (evt.type === 'sync' || evt.type === 'data') {
+        pruneCart();
+        renderAll();
+      }
+    });
+
+    // Actualiza datos en vivo al regresar a la pestaña
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) S.refreshRemote();
     });
 
     window.addEventListener('hashchange', checkDeepLink);
@@ -1870,7 +1832,7 @@
     renderStoreStatus();
     renderBcvBar();
     renderBrandIdentity();
-    renderHero();
+    renderShowcase(false);
     renderBrandFilterSelect();
     renderCategoryMenus();
     renderCatalog();
@@ -1881,19 +1843,15 @@
   }
 
   function init() {
+    // Siempre inicia en fondo claro (blanco) por defecto
+    U.setTheme('light');
     hydrateStaticIcons();
-    renderLogoInto($('welcome-logo'), 86);
-    renderLogoInto($('header-logo'), 44);
-    renderLogoInto($('footer-logo'), 44);
-    probeLogo();
-    setupArrivalExperience();
     setupImageFallbackHandler();
     bindEvents();
 
     S.loadAll().then(function () {
       loadCart();
       renderAll();
-      startHeroAutoplay();
       checkDeepLink();
       restoreActiveOrderIfRecent();
       setInterval(renderStoreStatus, 60000);
